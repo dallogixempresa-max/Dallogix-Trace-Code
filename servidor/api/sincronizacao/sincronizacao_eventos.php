@@ -1010,6 +1010,9 @@ try {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();
     }
+    // O lote inteiro volta para o PC e é reenviado. Sem este registro, a causa
+    // da recusa só existia na resposta HTTP e não dava para auditar depois.
+    registrar_log_erro($exception, "sincronizacao.eventos.rejeitado");
     responder_json(["error" => $exception->getMessage()], 422);
 }
 

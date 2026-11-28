@@ -148,7 +148,7 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     pids_limit: 256
-    mem_limit: 512m
+    mem_limit: ${TRACE_MYSQL_MEM_LIMIT:-512m}
     cpus: "1.00"
     # Limita buffers de diagnóstico do Performance Schema no PC de 512 MiB.
     # Isso reduz histórico de consultas, sem limitar conexões nem alterar dados SQL.
