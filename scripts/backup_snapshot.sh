@@ -107,12 +107,19 @@ else
     printf 'Volume persistente do Node-RED não foi identificado.\n' >&2
     exit 1
   }
-  node_red_mount="$(docker_volume volume inspect "$node_red_volume" --format '{{.Mountpoint}}')"
-  [[ -d "$node_red_mount" ]] || {
-    printf 'Ponto de montagem do volume Node-RED não encontrado: %s\n' "$node_red_mount" >&2
-    exit 1
-  }
-  tar -czf "$staging_dir/node-red-data.tar.gz" -C "$node_red_mount" .
+  # O Central (Oracle) nunca subiu o Node-RED, então o volume pode não existir.
+  # Sem volume não há fluxo a preservar: o arquivo sai vazio e o snapshot segue
+  # com o mesmo formato, em vez de falhar todo dia e deixar o banco sem backup.
+  if node_red_mount="$(docker_volume volume inspect "$node_red_volume" --format '{{.Mountpoint}}' 2>/dev/null)"; then
+    [[ -d "$node_red_mount" ]] || {
+      printf 'Ponto de montagem do volume Node-RED não encontrado: %s\n' "$node_red_mount" >&2
+      exit 1
+    }
+    tar -czf "$staging_dir/node-red-data.tar.gz" -C "$node_red_mount" .
+  else
+    printf 'Volume %s não existe nesta instalação; Node-RED salvo vazio.\n' "$node_red_volume" >&2
+    tar -czf "$staging_dir/node-red-data.tar.gz" -T /dev/null
+  fi
 fi
 
 commit="unknown"
