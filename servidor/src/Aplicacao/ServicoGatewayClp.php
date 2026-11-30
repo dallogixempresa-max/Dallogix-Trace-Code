@@ -38,12 +38,60 @@ final class ServicoGatewayClp
         ?int $priorityStopRequestId = null,
     ): ?array
     {
+        $request = $this->reservarComandoUmaVez($equipmentId, $deviceId, $priorityStopRequestId);
+        // A reserva usa SKIP LOCKED sobre o carregamento: se a leitura da última
+        // saca estiver gravando nesse instante, a parada prioritária some da
+        // consulta e o node-red só pediria de novo no ciclo de 2 s. Como a
+        // parada da meta agora sai perto da hora da leitura, repete por pouco
+        // tempo enquanto ela seguir pendente e liberada.
+        for ($attempt = 0; $request === null && $priorityStopRequestId !== null && $attempt < 5; $attempt++) {
+            if (!$this->paradaPrioritariaDisponivel($equipmentId, $priorityStopRequestId)) {
+                break;
+            }
+            usleep(40_000);
+            $request = $this->reservarComandoUmaVez($equipmentId, $deviceId, $priorityStopRequestId);
+        }
+        return $request;
+    }
+
+    private function paradaPrioritariaDisponivel(int $equipmentId, int $requestId): bool
+    {
+        if ($equipmentId <= 0 || $requestId <= 0) {
+            return false;
+        }
+        $statement = $this->connection->prepare(
+            "SELECT 1 FROM solicitacoes_comandos_clp r
+             WHERE r.id = :id AND r.equipment_id = :equipment_id
+               AND r.status = 'PENDENTE' AND r.command = 'PAUSAR_CARREGAMENTO'
+               AND (r.liberar_apos IS NULL OR r.liberar_apos <= NOW(3))
+               AND NOT EXISTS (
+                   SELECT 1 FROM solicitacoes_comandos_clp processing
+                   WHERE processing.equipment_id = r.equipment_id
+                     AND processing.status = 'PROCESSANDO'
+               )",
+        );
+        $statement->execute(["id" => $requestId, "equipment_id" => $equipmentId]);
+        $available = $statement->fetchColumn() !== false;
+        $statement->closeCursor();
+        return $available;
+    }
+
+    private function reservarComandoUmaVez(
+        int $equipmentId,
+        int $deviceId,
+        ?int $priorityStopRequestId = null,
+    ): ?array
+    {
         if (
             $equipmentId <= 0 ||
             $deviceId <= 0 ||
             ($priorityStopRequestId !== null && $priorityStopRequestId <= 0)
         ) {
             throw new ExcecaoGatewayClp("Equipamento e dispositivo são obrigatórios.", 422);
+        }
+
+        if ($priorityStopRequestId !== null) {
+            $this->aguardarLiberacaoDaParada($equipmentId, $priorityStopRequestId);
         }
 
         $this->connection->beginTransaction();
@@ -113,6 +161,8 @@ final class ServicoGatewayClp
                 );
             }
 
+            // liberar_apos: a parada da meta só sai depois que a última saca
+            // passa pelo leitor (sensor_eventos.php); até lá ela fica na fila.
             // Prioriza a pausa gerada pelo sensor sobre outros comandos ainda
             // pendentes, sem concorrer com uma escrita que já está PROCESSANDO.
             // O ID só pode apontar para uma pausa de segurança do carregamento
@@ -145,6 +195,7 @@ final class ServicoGatewayClp
                  JOIN equipamentos e ON e.id = r.equipment_id
                  WHERE r.equipment_id = :equipment_id AND r.status = 'PENDENTE'
                    AND r.command IN ('INICIAR_CARREGAMENTO', 'PAUSAR_CARREGAMENTO', 'REVERSAO_ATIVAR', 'REVERSAO_DESATIVAR')
+                   AND (r.liberar_apos IS NULL OR r.liberar_apos <= NOW(3))
                    AND (
                        (r.command = 'EMERGENCIA' AND NOT EXISTS (
                            SELECT 1 FROM solicitacoes_comandos_clp processing
@@ -210,6 +261,44 @@ final class ServicoGatewayClp
             error_log("PLC gateway could not claim command: " . $exception->getMessage());
             throw new ExcecaoGatewayClp("Não foi possível reservar o comando industrial.", 500);
         }
+    }
+
+    /** Espera máxima por uma parada segurada (o limite de TRACE_GOAL_STOP_DELAY_MS mais folga). */
+    private const ESPERA_MAXIMA_PARADA_SEGURADA_MS = 3200;
+
+    /**
+     * A reserva prioritária chegou antes de a parada da meta ser liberada
+     * (liberar_apos): espera o que falta, fora da transação, em vez de devolver
+     * vazio. Sem isso, um node-red com o fluxo anterior (que reserva na hora) ou
+     * um pedido alguns milissegundos adiantado deixaria a parada para o ciclo
+     * de 2 s. As duas datas vêm do mesmo relógio do banco.
+     */
+    private function aguardarLiberacaoDaParada(int $equipmentId, int $requestId): void
+    {
+        $statement = $this->connection->prepare(
+            "SELECT liberar_apos, NOW(3) AS agora FROM solicitacoes_comandos_clp
+             WHERE id = :id AND equipment_id = :equipment_id
+               AND status = 'PENDENTE' AND command = 'PAUSAR_CARREGAMENTO'
+               AND liberar_apos IS NOT NULL",
+        );
+        $statement->execute(["id" => $requestId, "equipment_id" => $equipmentId]);
+        $row = $statement->fetch(PDO::FETCH_ASSOC);
+        $statement->closeCursor();
+        if (!is_array($row)) {
+            return;
+        }
+        try {
+            $utc = new \DateTimeZone("UTC");
+            $release = new \DateTimeImmutable((string) $row["liberar_apos"], $utc);
+            $now = new \DateTimeImmutable((string) $row["agora"], $utc);
+        } catch (Throwable) {
+            return;
+        }
+        $waitMs = (int) ceil(((float) $release->format("U.u") - (float) $now->format("U.u")) * 1000);
+        if ($waitMs < 1 || $waitMs > self::ESPERA_MAXIMA_PARADA_SEGURADA_MS) {
+            return;
+        }
+        usleep(($waitMs + 5) * 1000);
     }
 
     public function concluirComando(

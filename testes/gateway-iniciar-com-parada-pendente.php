@@ -66,7 +66,7 @@ $pdo = new PdoGateway("sqlite::memory:", null, null, [
 ]);
 $pdo->exec("CREATE TABLE carregamentos (id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL, remote_carregamento_id INTEGER, state TEXT NOT NULL, stop_reason TEXT, operator_alert TEXT)");
 $pdo->exec("CREATE TABLE equipamentos (id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL, remote_equipment_id INTEGER, equipment_code TEXT)");
-$pdo->exec("CREATE TABLE solicitacoes_comandos_clp (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER NOT NULL, equipment_id INTEGER NOT NULL, carregamento_id INTEGER NOT NULL, command TEXT NOT NULL, status TEXT NOT NULL, requested_at TEXT NOT NULL, claimed_at TEXT, claimed_by_device_id INTEGER, expires_at TEXT, completed_at TEXT, response_message TEXT, remote_command_id INTEGER)");
+$pdo->exec("CREATE TABLE solicitacoes_comandos_clp (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER NOT NULL, equipment_id INTEGER NOT NULL, carregamento_id INTEGER NOT NULL, command TEXT NOT NULL, status TEXT NOT NULL, requested_at TEXT NOT NULL, liberar_apos TEXT, claimed_at TEXT, claimed_by_device_id INTEGER, expires_at TEXT, completed_at TEXT, response_message TEXT, remote_command_id INTEGER)");
 $pdo->exec("CREATE TABLE pausas_carregamento (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER NOT NULL, carregamento_id INTEGER NOT NULL, paused_at_epoch_ms INTEGER NOT NULL, resumed_at_epoch_ms INTEGER)");
 $pdo->exec("INSERT INTO equipamentos (id, company_id, remote_equipment_id, equipment_code) VALUES (1, 1, 11, 'DALA-01')");
 
@@ -216,4 +216,16 @@ $pdo->exec("UPDATE carregamentos SET stop_reason = 'EXCESSO' WHERE id = 135");
 $result = $gateway->concluirComando($iniciar, 7, "REJEITADO", "recusado no node-red");
 verificar($result["status"] === "REJEITADO" && $carregamento()["state"] === "PAUSADO", "Recusa do node-red continua sem mudar estado.");
 
-echo "Gateway: INICIAR com parada por divergência pendente termina REJEITADO na reserva; INICIAR/PAUSAR normais, reversão, parada prioritária e parada após finalizar inalterados.\n";
+// 10) Parada da meta segurada até a última saca passar pelo leitor: nem o
+// ciclo de 2 s nem a reserva prioritária a entregam antes de liberar_apos.
+$preparar("PAUSADO", "COTA_ROMANEIO_ATINGIDA");
+$parada = $pedir("PAUSAR_CARREGAMENTO");
+$pdo->prepare("UPDATE solicitacoes_comandos_clp SET liberar_apos = datetime('now', '+1 hour') WHERE id = ?")->execute([$parada]);
+verificar($gateway->reservarComando(1, 7) === null, "A parada da meta não sai antes do prazo no ciclo normal.");
+verificar($gateway->reservarComando(1, 7, $parada) === null, "A parada da meta não sai antes do prazo na reserva prioritária.");
+verificar($solicitacao($parada)["status"] === "PENDENTE", "A parada segurada continua PENDENTE.");
+$pdo->prepare("UPDATE solicitacoes_comandos_clp SET liberar_apos = datetime('now', '-1 second') WHERE id = ?")->execute([$parada]);
+$reservada = $gateway->reservarComando(1, 7, $parada);
+verificar($reservada !== null && (int) $reservada["id"] === $parada, "Vencido o prazo, a parada prioritária é entregue.");
+
+echo "Gateway: INICIAR com parada por divergência pendente termina REJEITADO na reserva; INICIAR/PAUSAR normais, reversão, parada prioritária, parada da meta após o leitor e parada após finalizar inalterados.\n";

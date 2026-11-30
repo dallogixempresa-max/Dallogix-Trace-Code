@@ -52,6 +52,21 @@ function trace_scanner_timing(): array
     $earlyMs = max(0, min(2000, $configuredEarly === false ? 250 : (int) $configuredEarly));
 
     $travelMs = (int) ceil(($distanceM / $speedMs) * 1000);
+
+    // Parada na meta: a última saca passa no sensor e ainda precisa chegar ao
+    // leitor. Parar na hora deixava essa saca sem código (romaneio "3 sacas",
+    // 26/11/2026: o CLP parou 83 ms depois do sensor, antes dos ~180 ms até o
+    // leitor). O padrão é o trajeto até o leitor + 250 ms (~430 ms a 0,7 m/s):
+    // a etiqueta pode estar a ~20 cm da frente da saca e ainda passa pelo leitor.
+    // A saca seguinte não chega: de uma passagem à próxima há ~1 s (sacas de
+    // 0,60–0,70 m com 10 cm livres). 0 volta à parada imediata.
+    $rawGoalStop = getenv("TRACE_GOAL_STOP_DELAY_MS");
+    $configuredGoalStop = filter_var(
+        $rawGoalStop === false || trim($rawGoalStop) === "" ? $travelMs + 250 : trim($rawGoalStop),
+        FILTER_VALIDATE_INT,
+    );
+    $goalStopDelayMs = max(0, min(3000, $configuredGoalStop === false ? $travelMs + 250 : (int) $configuredGoalStop));
+
     $timing = [
         "distance_m" => $distanceM,
         "belt_speed_m_s" => $speedMs,
@@ -59,8 +74,25 @@ function trace_scanner_timing(): array
         "grace_ms" => $graceMs,
         "no_read_deadline_ms" => $travelMs + $graceMs,
         "early_tolerance_ms" => $earlyMs,
+        "goal_stop_delay_ms" => $goalStopDelayMs,
     ];
     return $timing;
+}
+
+/**
+ * Quanto falta, a partir de agora, para liberar a parada da meta ao CLP: o
+ * atraso conta da passagem da última saca no sensor (relógio do gateway, o
+ * mesmo do PC). Uma passagem que chegou atrasada (reenvio) já cumpriu o prazo
+ * e para na hora.
+ */
+function trace_goal_stop_release_in_ms(int $lastBagDetectedAtMs, ?int $nowMs = null): int
+{
+    $delayMs = trace_scanner_timing()["goal_stop_delay_ms"];
+    if ($delayMs < 1 || $lastBagDetectedAtMs < 1) {
+        return 0;
+    }
+    $nowMs ??= (int) round(microtime(true) * 1000);
+    return max(0, min($delayMs, $lastBagDetectedAtMs + $delayMs - $nowMs));
 }
 
 function trace_epoch_ms_to_sql_datetime(int $epochMs): string
