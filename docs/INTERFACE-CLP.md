@@ -112,8 +112,19 @@ O Trace escreve **duas bobinas**, sempre com **FC5 – Write Single Coil**
   aprovado (`TRACE_IO_MAP_STATUS=APPROVED`), se o mapa for de outra Dala
   (`TRACE_MODBUS_MAP_EQUIPMENT_ID`) ou se as duas bobinas forem iguais.
 - **Tempo até o CLP:** o Node-RED busca comandos pendentes **a cada 2 s**.
-  Exceção: quando a meta do carregamento é atingida, a parada é buscada
-  **na mesma hora**, sem esperar os 2 s.
+  Exceção: quando a meta do carregamento é atingida, o Node-RED pede a parada
+  **na mesma hora**, sem esperar os 2 s, mas o servidor só a entrega depois que
+  a **última saca passa pelo leitor**: trajeto sensor → leitor + 250 ms (429 ms
+  com 0,125 m a 0,7 m/s), contado da passagem no sensor. Parar na hora deixava a
+  última saca sem código: o CLP parava ~80 ms depois do sensor, antes de a saca
+  chegar ao leitor (romaneio "3 sacas", 26/11/2026). Ajuste em
+  `TRACE_GOAL_STOP_DELAY_MS` (0 = parada imediata, como antes; máximo 3000 ms).
+  - O prazo só vale para a saca contada que fecha a meta. Passagem que não
+    conta (excesso, saca a mais depois de uma retomada) para na hora.
+  - Parada por produto incorreto ou excesso que aconteça durante a espera não
+    herda o prazo: sai no primeiro pedido do Node-RED.
+  - A contagem de sacas não muda: com as sacas a ~1 s uma da outra, a seguinte
+    ainda não chegou ao sensor quando a esteira para.
 
 **Paradas automáticas** (o servidor gera `PAUSAR_CARREGAMENTO` sozinho):
 meta do carregamento atingida, **excesso** de um produto e **produto
@@ -207,6 +218,7 @@ seguinte: com sacas coladas, **um erro vira uma sequência de erros**.
 | Sinal de vida do CLP e do sensor | 1 s | não | não |
 | Sinal do sensor considerado recente | 5 s | não | não |
 | Busca de comandos para o CLP | 2 s (imediata na meta) | não | não |
+| Atraso da parada na meta (passagem no sensor → parada) | trajeto até o leitor + 250 ms (429 ms) | `TRACE_GOAL_STOP_DELAY_MS` (0–3.000) | sim |
 | Prazo para o eco da escrita FC5 | 5 s | não | não |
 | **Velocidade da esteira** | **0,7 m/s** | `TRACE_BELT_SPEED_M_S` | **sim** |
 | Distância sensor → leitor | 0,125 m | `TRACE_SENSOR_TO_READER_DISTANCE_M` | sim |

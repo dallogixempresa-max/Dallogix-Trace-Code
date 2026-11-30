@@ -27,6 +27,18 @@ final class ServicoPausasCarregamento
         return $statement->fetchColumn() !== false;
     }
 
+    /** Instante (epoch ms) da passagem contada mais recente do carregamento; 0 se não houver. */
+    public static function ultimaPassagemContadaEm(PDO $connection, int $loadingId, int $equipmentId): int
+    {
+        $statement = $connection->prepare(
+            "SELECT COALESCE(MAX(s.event_at_epoch_ms), 0) FROM eventos_sensor s
+             WHERE s.carregamento_id = :loading_id AND s.equipment_id = :equipment_id
+               AND s.conta_na_meta = 1",
+        );
+        $statement->execute(["loading_id" => $loadingId, "equipment_id" => $equipmentId]);
+        return (int) $statement->fetchColumn();
+    }
+
     /** Registra o instante em que o gateway confirmou a pausa ou o reinício físico. */
     public static function registrarComandoAplicado(
         PDO $connection,

@@ -520,9 +520,22 @@ try {
         && $plannedQuantity > 0
         && $detectedBags >= $plannedQuantity
     ) {
+        // A parada só é liberada ao CLP depois que a última saca passa pelo
+        // leitor (TRACE_GOAL_STOP_DELAY_MS); antes disso o CLAIM não a entrega
+        // (ServicoGatewayClp). Parar na hora deixava a última saca sem código.
         $targetStop = (new ServicoComandoClp($pdo))->solicitarParadaAoAtingirMetaRomaneio(
             ["id" => null, "company_id" => (int) $device["company_id"]],
             (int) $loadingId,
+            // Só a passagem contada que fecha a meta segura a parada; passagem
+            // que não conta (excesso, após a retomada) para na hora. O prazo conta
+            // da passagem contada mais recente: no modo contador, duas sacas na
+            // mesma consulta podem chegar numa só requisição.
+            $countsTowardPlan
+                ? trace_goal_stop_release_in_ms(max(
+                    $eventAtEpochMs,
+                    ServicoPausasCarregamento::ultimaPassagemContadaEm($pdo, (int) $loadingId, (int) $equipmentId),
+                ))
+                : 0,
         );
         $automaticStop = ($targetStop["command_request_id"] ?? null) !== null;
         $nearEndWarning = $targetStop["operator_alert"];
@@ -599,6 +612,7 @@ try {
                 "stop_reason" => $targetStop["stop_reason"] ?? null,
                 "physical_stop_request_status" => $targetStop["physical_stop_request_status"] ?? null,
                 "command_request_id" => $targetStop["command_request_id"] ?? null,
+                "stop_release_in_ms" => $targetStop["stop_release_in_ms"] ?? 0,
                 "operator_alert" => $targetStop["operator_alert"] ?? $nearEndWarning,
                 "load_status" => ($targetStop["stop_reason"] ?? null) === "COTA_ROMANEIO_ATINGIDA"
                     ? "EM_ANDAMENTO"

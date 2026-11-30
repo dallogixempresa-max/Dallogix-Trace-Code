@@ -251,19 +251,27 @@ final class ServicoComandoClp
     }
 
     /** @param array{id:int|string|null, company_id:int|string|null} $user */
-    public function solicitarParadaAoAtingirMetaRomaneio(array $user, int $loadingId): array
+    public function solicitarParadaAoAtingirMetaRomaneio(array $user, int $loadingId, int $liberarEmMs = 0): array
     {
-        return $this->solicitarParadaPorDivergencia($user, $loadingId, "COTA_ROMANEIO_ATINGIDA");
+        return $this->solicitarParadaPorDivergencia(
+            $user,
+            $loadingId,
+            "COTA_ROMANEIO_ATINGIDA",
+            liberarEmMs: $liberarEmMs,
+        );
     }
 
     /** @param array{id:int|string|null, company_id:int|string|null} $user
-     * @return array{command_request_id:?int,physical_stop_request_status:string,operator_alert:string,stop_reason:?string}
+     * @param int $liberarEmMs só para uma pausa NOVA: o CLAIM não a entrega antes
+     *        desse prazo (parada da meta esperando a última saca passar pelo leitor).
+     * @return array{command_request_id:?int,physical_stop_request_status:string,operator_alert:string,stop_reason:?string,stop_release_in_ms:int}
      */
     private function solicitarParadaPorDivergencia(
         array $user,
         int $loadingId,
         string $reason,
         ?string $incidentLabel = null,
+        int $liberarEmMs = 0,
     ): array
     {
         if ($user["company_id"] === null) {
@@ -306,6 +314,7 @@ final class ServicoComandoClp
                     if ($pendingPause) {
                         $requestId = (int) $pendingPause["id"];
                         $requestStatus = (string) $pendingPause["status"];
+                        $this->liberarPausaSegurada($requestId);
                         $operatorAlert = "$label. A parada física aguarda confirmação do CLP; remova a unidade somente após a esteira parar.";
                     } else {
                         $lastPause = $this->repositorio->ultimaSolicitacaoComando($loadingId, "PAUSAR_CARREGAMENTO");
@@ -360,6 +369,7 @@ final class ServicoComandoClp
                         if ($pendingPause) {
                             $requestId = (int) $pendingPause["id"];
                             $requestStatus = (string) $pendingPause["status"];
+                            $this->liberarPausaSegurada($requestId);
                             $operatorAlert .= " Já existe uma pausa aguardando confirmação.";
                         } else {
                             try {
@@ -394,6 +404,7 @@ final class ServicoComandoClp
                     "physical_stop_request_status" => $requestStatus,
                     "operator_alert" => $operatorAlert,
                     "stop_reason" => $existingReason,
+                    "stop_release_in_ms" => 0,
                 ];
                 $this->concluirEscopoTransacao($ownsTransaction, $savepoint);
                 return $result;
@@ -439,10 +450,22 @@ final class ServicoComandoClp
                         : "$label. O gateway confirmou a parada física. Remova a unidade e confirme somente quando a esteira estiver fisicamente parada.");
                 }
             }
+            $releaseInMs = 0;
             if (!$pendingPause && $requestStatus !== "APLICADO") {
                 try {
                     $request = $this->solicitarOperacao($user, $loadingId, "PAUSAR_CARREGAMENTO");
                     $requestId = (int) $request["command_request_id"];
+                    if ($liberarEmMs > 0) {
+                        // Mesma transação da criação: o ciclo de 2 s do node-red
+                        // nunca vê a pausa sem o prazo.
+                        $hold = $this->connection->prepare(
+                            "UPDATE solicitacoes_comandos_clp
+                             SET liberar_apos = DATE_ADD(NOW(3), INTERVAL :release_us MICROSECOND)
+                             WHERE id = :id AND status = 'PENDENTE'",
+                        );
+                        $hold->execute(["release_us" => min($liberarEmMs, 3000) * 1000, "id" => $requestId]);
+                        $releaseInMs = $hold->rowCount() === 1 ? min($liberarEmMs, 3000) : 0;
+                    }
                 } catch (ExcecaoComandoClp|ExcecaoDisponibilidadeClp $exception) {
                     if ($exception->httpStatus >= 500) {
                         throw $exception;
@@ -479,11 +502,26 @@ final class ServicoComandoClp
                 "physical_stop_request_status" => $requestStatus,
                 "operator_alert" => $operatorAlert,
                 "stop_reason" => $reason,
+                "stop_release_in_ms" => $releaseInMs,
             ];
         } catch (Throwable $exception) {
             $this->reverterEscopoTransacao($ownsTransaction, $savepoint, $exception);
             throw $exception;
         }
+    }
+
+    /**
+     * Parada urgente (produto incorreto, excesso) que reaproveita a pausa da
+     * meta ainda segurada: a espera pela última saca deixa de valer e o CLAIM
+     * pode entregá-la na hora.
+     */
+    private function liberarPausaSegurada(int $requestId): void
+    {
+        $release = $this->connection->prepare(
+            "UPDATE solicitacoes_comandos_clp SET liberar_apos = NULL
+             WHERE id = :id AND status = 'PENDENTE' AND liberar_apos IS NOT NULL",
+        );
+        $release->execute(["id" => $requestId]);
     }
 
     /** Reavalia carregamentos ativos que já têm uma leitura excedente histórica. */
