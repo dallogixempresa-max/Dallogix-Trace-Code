@@ -49,7 +49,7 @@ Instalação (na VM, como root):
 curl -fsSL -o instalar-servidor-teste.sh \
   https://raw.githubusercontent.com/dallogixempresa-max/Dallogix-Trace-Homologacao/main/homologacao/instalar-servidor-teste.sh
 # repositório privado: copie o arquivo pelo scp se o curl pedir login
-bash instalar-servidor-teste.sh trace.santocloud.com.br
+TRACE_ATRAS_CLOUDFLARE=1 bash instalar-servidor-teste.sh trace.santocloud.com.br
 ```
 
 Na primeira execução o script mostra uma chave pública: cadastre em
