@@ -28,6 +28,10 @@ function Invoke-TraceCompose([string[]]$Arguments) {
     if (-not $script:TraceComposeEnvFile) {
         throw "O contexto do Docker Compose do Trace ainda nao foi configurado."
     }
+    # Windows PowerShell 5.1: com Stop, o progresso que o Compose escreve no stderr
+    # vira erro terminante quando o chamador usa 2>&1. O resultado e conferido
+    # pelo $LASTEXITCODE (Assert-Success) em quem chama.
+    $ErrorActionPreference = 'Continue'
     $composeArguments = @(
         "--project-directory", $script:TraceComposeRoot,
         "--env-file", $script:TraceComposeEnvFile

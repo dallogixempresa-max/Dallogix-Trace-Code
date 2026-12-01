@@ -1,4 +1,9 @@
 function Get-TraceMySqlVolumeSnapshot([string]$InstallRoot, [string]$EnvPath) {
+    # No Windows PowerShell 5.1, com ErrorActionPreference=Stop, qualquer texto que
+    # o docker.exe escreva no stderr (redirecionado com 2>&1) vira erro terminante,
+    # mesmo quando o comando e esperado falhar (ex.: volume ainda inexistente).
+    # Aqui os erros sao tratados pelo $LASTEXITCODE.
+    $ErrorActionPreference = 'Continue'
     $composeFile = Join-Path $InstallRoot 'docker-compose.yml'
     if (-not (Test-Path -LiteralPath $composeFile -PathType Leaf)) {
         throw "docker-compose.yml nao encontrado em $InstallRoot."
@@ -15,7 +20,7 @@ function Get-TraceMySqlVolumeSnapshot([string]$InstallRoot, [string]$EnvPath) {
         throw "Nao foi possivel resolver o volume MySQL pelo Docker Compose: $(($configOutput | Out-String).Trim())"
     }
     try {
-        $composeConfig = ($configOutput -join [Environment]::NewLine) | ConvertFrom-Json
+        $composeConfig = ($configOutput -join [Environment]::NewLine) | ConvertFrom-Json -ErrorAction Stop
     } catch {
         throw 'A configuracao resolvida do Docker Compose nao e um JSON valido.'
     }
@@ -152,6 +157,11 @@ function Register-TraceMySqlVolumeAfterDatabaseCheck([string]$InstallRoot) {
 }
 
 function Initialize-TraceMySqlVolumeForInstall([string]$InstallRoot, [switch]$AllowFreshDatabaseCreation) {
+    # No Windows PowerShell 5.1, com ErrorActionPreference=Stop, qualquer texto que
+    # o docker.exe escreva no stderr (redirecionado com 2>&1) vira erro terminante,
+    # mesmo quando o comando e esperado falhar (ex.: volume ainda inexistente).
+    # Aqui os erros sao tratados pelo $LASTEXITCODE.
+    $ErrorActionPreference = 'Continue'
     $snapshot = Get-TraceMySqlVolumeSnapshot $InstallRoot
     $marker = Read-TraceMySqlVolumeMarker
     $hasPriorInstallEvidence = Test-TraceMySqlPriorInstallEvidence $InstallRoot
