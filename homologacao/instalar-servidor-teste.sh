@@ -29,11 +29,11 @@ known_hosts="$key_dir/github_known_hosts"
 
 echo "== 0/7 Memória de troca (VMs pequenas) =="
 mem_mb="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
-if [[ "$mem_mb" -lt 4000 && ! -f /swapfile ]]; then
+if [[ "$mem_mb" -lt 4000 && -z "$(swapon --show --noheadings)" ]]; then
   # VM.Standard.E2.1.Micro tem 1 GB: sem swap o build e o MySQL ficam sem memória.
   dd if=/dev/zero of=/swapfile bs=1M count=4096 status=none
   chmod 600 /swapfile
-  mkswap -q /swapfile
+  mkswap /swapfile >/dev/null
   swapon /swapfile
   grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
   echo "Swap de 4 GB criado (RAM: ${mem_mb} MB)."
