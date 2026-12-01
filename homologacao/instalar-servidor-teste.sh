@@ -24,6 +24,18 @@ known_hosts="$key_dir/github_known_hosts"
   exit 2
 }
 
+echo "== 0/7 Memória de troca (VMs pequenas) =="
+mem_mb="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
+if [[ "$mem_mb" -lt 4000 && ! -f /swapfile ]]; then
+  # VM.Standard.E2.1.Micro tem 1 GB: sem swap o build e o MySQL ficam sem memória.
+  dd if=/dev/zero of=/swapfile bs=1M count=4096 status=none
+  chmod 600 /swapfile
+  mkswap -q /swapfile
+  swapon /swapfile
+  grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  echo "Swap de 4 GB criado (RAM: ${mem_mb} MB)."
+fi
+
 echo "== 1/7 Pacotes básicos e Docker =="
 dnf -y -q install git curl jq python3 openssl dnf-plugins-core firewalld
 if ! command -v docker >/dev/null 2>&1; then
@@ -85,6 +97,9 @@ if [[ ! -f "$env_file" ]]; then
     -e "s#^TRACE_DEVICE_TOKEN=.*#TRACE_DEVICE_TOKEN=$(openssl rand -hex 32)#" \
     -e "s#^TRACE_READINESS_TOKEN=.*#TRACE_READINESS_TOKEN=$(openssl rand -hex 32)#" \
     "$root_dir/homologacao/env.homologacao.example" > "$env_file"
+  if [[ "$mem_mb" -lt 4000 ]]; then
+    sed -i 's#^TRACE_MYSQL_MEM_LIMIT=.*#TRACE_MYSQL_MEM_LIMIT=512m#' "$env_file"
+  fi
   chmod 600 "$env_file"
   echo "Criado $env_file com senhas novas (diferentes da produção)."
 else
