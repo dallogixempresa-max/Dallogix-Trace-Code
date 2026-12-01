@@ -4,6 +4,7 @@
 # Uso (na VM de teste, como root):
 #   curl -fsSLO <este arquivo>   # ou copie pelo scp
 #   bash instalar-servidor-teste.sh homolog.trace.dallogix.com
+#   TRACE_ATRAS_CLOUDFLARE=1 bash instalar-servidor-teste.sh trace.santocloud.com.br
 #
 # Pode ser executado de novo sem perder nada: cada etapa pula o que já existe.
 # Ele NUNCA toca a produção; tudo fica nesta VM.
@@ -50,8 +51,16 @@ if ! command -v caddy >/dev/null 2>&1; then
   dnf -y -q copr enable @caddy/caddy epel-9-"$(uname -m)" || dnf -y -q copr enable @caddy/caddy
   dnf -y -q install caddy
 fi
+# Domínio com proxy do Cloudflare em SSL "Flexível": o Cloudflare faz o HTTPS e
+# fala com a VM pela porta 80. Nesse caso use TRACE_ATRAS_CLOUDFLARE=1 para o
+# Caddy não redirecionar para HTTPS (o que causaria um laço de redirecionamento).
+if [[ "${TRACE_ATRAS_CLOUDFLARE:-0}" == "1" ]]; then
+  site_caddy="http://$dominio"
+else
+  site_caddy="$dominio"
+fi
 cat > /etc/caddy/Caddyfile <<EOF
-$dominio {
+$site_caddy {
 	encode gzip
 	reverse_proxy 127.0.0.1:8080
 }

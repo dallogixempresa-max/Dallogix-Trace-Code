@@ -6,7 +6,7 @@ servidor Oracle e num PC industrial de teste, e só depois de aprovado vai para
 o repositório de produção e para `trace.dallogix.com`.
 
 ```
- nova funcionalidade ──PR──► main (teste) ──5 min──► servidor de teste  (homolog.trace.dallogix.com)
+ nova funcionalidade ──PR──► main (teste) ──5 min──► servidor de teste  (trace.santocloud.com.br)
                                    │                       ▲
                                    │                       └── PC industrial de teste
                                    │
@@ -41,7 +41,7 @@ Pré-requisitos, feitos uma vez por você:
 
 - VM Oracle Linux 9 (pode ser Ampere A1 com 1 OCPU e 6 GB dentro da franquia).
 - Lista de segurança/NSG da OCI liberando entrada TCP 80 e 443 (e SSH só do seu IP).
-- Registro DNS A `homolog.trace.dallogix.com` apontando para o IP público da VM.
+- Registro DNS A `trace.santocloud.com.br` apontando para o IP público da VM.
 
 Instalação (na VM, como root):
 
@@ -49,7 +49,7 @@ Instalação (na VM, como root):
 curl -fsSL -o instalar-servidor-teste.sh \
   https://raw.githubusercontent.com/dallogixempresa-max/Dallogix-Trace-Homologacao/main/homologacao/instalar-servidor-teste.sh
 # repositório privado: copie o arquivo pelo scp se o curl pedir login
-bash instalar-servidor-teste.sh homolog.trace.dallogix.com
+bash instalar-servidor-teste.sh trace.santocloud.com.br
 ```
 
 Na primeira execução o script mostra uma chave pública: cadastre em
@@ -85,7 +85,7 @@ com `scripts/provision_first_admin.php` como descrito em `deploy/oracle/README.m
 ## PC industrial de teste (Windows)
 
 1. Instale com o `TraceSetup.exe` (release atual ou o de revisão de um PR daqui).
-   Na etapa do Central informe `https://homolog.trace.dallogix.com`, nunca o da produção.
+   Na etapa do Central informe `https://trace.santocloud.com.br`, nunca o da produção.
 2. Vincule o PC a uma Dala no Central de **teste**.
 3. Para receber cada nova versão de teste, rode como Administrador:
 
