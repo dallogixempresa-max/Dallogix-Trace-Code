@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace App\Aplicacao;
 
+use RuntimeException;
+
 /**
  * Extrai o texto visível de um conteúdo de stream PDF (operadores Tj, TJ, ' e ").
  */
@@ -324,6 +326,162 @@ function pdf_parse_item_group(array $group, array $productLookup, string $search
     ];
 }
 
+/** Linha "código - descrição" que abre um item no modelo sem coluna de referência. */
+function pdf_code_dash_item(string $line): ?array
+{
+    if (preg_match('/\A(\d{1,8})\s+-\s+(\S.*)\z/u', trim($line), $matches) !== 1) {
+        return null;
+    }
+    return ["code" => $matches[1], "description" => trim($matches[2])];
+}
+
+/**
+ * Modelo sem coluna de referência (Romaneio de Pedido V4, gerado pelo Sankhya):
+ * cada item começa em "código - descrição", a descrição pode continuar na
+ * linha seguinte e a primeira linha só com número é a quantidade. O código de
+ * barras desse modelo sai truncado (11 dígitos), então o produto é identificado
+ * pelo código. Um PDF pode trazer várias entregas, cada uma com o seu total
+ * ("1ª ENTREGA" seguido do número de sacas); a soma dos itens precisa bater com
+ * esses totais para o romaneio não nascer com quantidade errada.
+ *
+ * Só lê itens dentro da tabela de cada pedido: a área fecha no rodapé
+ * ("NÃO É DOCUMENTO FISCAL", "Assinatura") ou no total da entrega e reabre no
+ * cabeçalho QTD do pedido seguinte, para que campos do cabeçalho no formato
+ * "número - texto" (vendedor, condição de pagamento) não virem itens. Sem a
+ * assinatura do modelo (coluna CÓD. BARRAS ou total de entrega) devolve null e
+ * o importador mantém a mensagem de cabeçalhos não localizados.
+ *
+ * @return list<array{product_id:?int,quantity:int,identifier:string,description:string}>|null
+ *         null quando o texto não segue esse modelo.
+ */
+function pdf_parse_code_dash_items(array $lines, array $codeLookup, string $quantityLabel = "QTD"): ?array
+{
+    $items = [];
+    $current = null;
+    $deliveryTotal = 0;
+    $hasDeliveryTotal = false;
+    $hasBarcodeColumn = false;
+    $inItems = true;
+    $headerLabels = [$quantityLabel, "QTD", "QTDE", "Quantidade", "QTD.", "LT. ALTER.", "CÓD. BARRAS", "Código de barras", "Descrição"];
+    $count = count($lines);
+    for ($index = 0; $index < $count; $index++) {
+        $line = trim((string) $lines[$index]);
+        if ($line === "") {
+            continue;
+        }
+        $normalized = pdf_normalize($line);
+        if ($normalized === "COD. BARRAS" || $normalized === "COD.BARRAS") {
+            $hasBarcodeColumn = true;
+        }
+        if (preg_match('/\A\d+\s*[ªºa]?\s*ENTREGA\b/iu', $normalized) === 1) {
+            if ($current !== null) {
+                $items[] = $current;
+                $current = null;
+            }
+            $inItems = false;
+            $next = trim((string) ($lines[$index + 1] ?? ""));
+            if (preg_match('/\A\d{1,6}\z/u', $next) === 1) {
+                $deliveryTotal += (int) $next;
+                $hasDeliveryTotal = true;
+                $index++;
+            }
+            continue;
+        }
+        if (pdf_item_section_noise($line) === "stop" || str_starts_with($normalized, "VENDEDOR")) {
+            // Rodapé ou cabeçalho do próximo pedido: fora da tabela de itens.
+            $inItems = false;
+            continue;
+        }
+        if (!$inItems) {
+            if (pdf_line_matches_label($line, $quantityLabel) || pdf_line_matches_label($line, "QTD")) {
+                $inItems = true;
+            }
+            continue;
+        }
+        $itemStart = pdf_code_dash_item($line);
+        if ($itemStart !== null) {
+            if ($current !== null) {
+                $items[] = $current;
+            }
+            $current = [
+                "code" => $itemStart["code"],
+                "description" => $itemStart["description"],
+                "quantity" => 0,
+                "continuations" => 0,
+            ];
+            continue;
+        }
+        if ($current === null || $current["quantity"] > 0) {
+            continue;
+        }
+        if (preg_match('/\A([1-9][0-9]{0,4})\z/u', $line, $matches) === 1) {
+            $current["quantity"] = (int) $matches[1];
+            continue;
+        }
+        // Até duas linhas de continuação da descrição antes da quantidade;
+        // rótulos de um cabeçalho repetido na quebra de página não entram.
+        $isHeaderLabel = false;
+        foreach ($headerLabels as $label) {
+            if (pdf_normalize($line) === pdf_normalize($label)) {
+                $isHeaderLabel = true;
+                break;
+            }
+        }
+        if (
+            !$isHeaderLabel &&
+            $current["continuations"] < 2 &&
+            pdf_item_section_noise($line) === "" &&
+            preg_match('/\d{8,}/u', $line) !== 1
+        ) {
+            $current["description"] .= " " . $line;
+            $current["continuations"]++;
+        }
+    }
+    if ($current !== null) {
+        $items[] = $current;
+    }
+    if ($items === [] || (!$hasDeliveryTotal && !$hasBarcodeColumn)) {
+        return null;
+    }
+
+    $consolidated = [];
+    $quantityTotal = 0;
+    foreach ($items as $item) {
+        if ($item["quantity"] < 1) {
+            throw new RuntimeException(
+                "Não encontrei a quantidade do produto {$item["code"]} - {$item["description"]} no PDF. Confira o arquivo ou cadastre o romaneio manualmente.",
+            );
+        }
+        $quantityTotal += $item["quantity"];
+        $product = $codeLookup[pdf_normalize($item["code"])] ?? null;
+        $key = $product !== null ? "product:" . $product["id"] : "code:" . pdf_normalize($item["code"]);
+        if (isset($consolidated[$key])) {
+            $consolidated[$key]["quantity"] += $item["quantity"];
+            continue;
+        }
+        $consolidated[$key] = [
+            "product_id" => $product !== null ? (int) $product["id"] : null,
+            "quantity" => $item["quantity"],
+            "identifier" => $item["code"],
+            "description" => mb_substr(
+                trim(preg_replace('/\s+/u', " ", $item["description"]) ?? $item["description"]),
+                0,
+                240,
+                "UTF-8",
+            ),
+        ];
+    }
+    if ($hasDeliveryTotal && $deliveryTotal !== $quantityTotal) {
+        throw new RuntimeException(
+            "A soma dos itens lidos ({$quantityTotal} sacas) não confere com o total das entregas no PDF ({$deliveryTotal} sacas). O romaneio não foi importado; confira o arquivo ou cadastre manualmente.",
+        );
+    }
+    if (count($consolidated) > 100) {
+        throw new RuntimeException("O PDF contém mais de 100 itens diferentes. Divida o pedido antes de importar.");
+    }
+    return array_values($consolidated);
+}
+
 function pdf_parse_items(
     string $text,
     string $productLabel,
@@ -331,6 +489,7 @@ function pdf_parse_items(
     string $descriptionLabel,
     array $productLookup,
     string $searchField,
+    array $codeLookup = [],
 ): array {
     $lines = preg_split('/\r?\n/u', $text) ?: [];
     $productHeader = pdf_find_label_line($lines, array_values(array_unique([
@@ -346,6 +505,13 @@ function pdf_parse_items(
         "QTD",
         "QTDE",
     ])));
+    if ($productHeader === null && $quantityHeader !== null && pdf_find_label_line($lines, ["PRODUTOS"]) !== null) {
+        // Sem coluna de referência: tenta o modelo "código - descrição".
+        $codeDashItems = pdf_parse_code_dash_items(array_slice($lines, $quantityHeader + 1), $codeLookup, $quantityLabel);
+        if ($codeDashItems !== null) {
+            return $codeDashItems;
+        }
+    }
     if ($productHeader === null || $quantityHeader === null) {
         throw new RuntimeException(
             "Não localizei os cabeçalhos das colunas de produto e quantidade. Ajuste os campos do importador PDF nas configurações desta empresa.",

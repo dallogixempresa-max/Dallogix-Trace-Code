@@ -1,22 +1,22 @@
 import { button, esc } from "../../js/funcoes/html.js";
-import { data, numero } from "../../js/funcoes/formato.js?v=202611260006";
-import { agora } from "../../js/funcoes/relogio.js?v=202611260006";
-import { rotuloComando, rotuloEstado, rotuloStatusComando, rotuloStatusRomaneio } from "../../js/funcoes/rotulos.js?v=202611260006";
+import { data, numero } from "../../js/funcoes/formato.js?v=202612010001";
+import { agora } from "../../js/funcoes/relogio.js?v=202612010001";
+import { rotuloComando, rotuloEstado, rotuloStatusComando, rotuloStatusRomaneio } from "../../js/funcoes/rotulos.js?v=202612010001";
 import {
   pageHeader,
   manifestsTable,
   statuses,
-} from "../../js/funcoes/view.js?v=202611260006";
+} from "../../js/funcoes/view.js?v=202612010001";
 
-import { itemRow, industrialPcDate, listaBuscaProdutos } from "../../js/funcoes/romaneio.js?v=202611260006";
+import { itemRow, industrialPcDate, listaBuscaProdutos } from "../../js/funcoes/romaneio.js?v=202612010001";
 export function importScreen(store) {
   const products = store.state.products || [];
   const today = industrialPcDate();
   return `<div class="title-row has-back"><button class="button secondary page-back" data-action="goto-manifests" type="button">← Voltar</button><div><h2>Novo romaneio</h2></div></div>
-<section class="panel pdf-import-card"><p>Selecione o pedido em PDF. O Trace preencherá os dados e os itens reconhecidos; revise os campos e selecione manualmente os produtos que não forem encontrados antes de cadastrar.</p>
+<section class="panel pdf-import-card"><p>Selecione o pedido em PDF. O Trace preencherá os dados e os itens reconhecidos; os produtos que não estiverem cadastrados aparecem na lista do aviso. Revise os campos antes de cadastrar.</p>
 <form id="pdf-form"><div class="file-picker"><input id="pdf-file" class="file-input" name="file" type="file" accept=".pdf,application/pdf" required /><label class="button primary file-picker-button" for="pdf-file">Escolher arquivo</label><span class="file-name" data-file-name>Nenhum arquivo escolhido</span></div><div class="actions"><button class="button primary" data-action="import-pdf" type="submit">Importar PDF</button></div><div id="pdf-import-feedback" class="import-feedback" role="status" aria-live="polite"></div></form></section><br>
-<div class="divider import-manual-divider"><span>ou cadastre manualmente</span></div>
-<p>Preencha os dados do romaneio e adicione os itens com produto e quantidade.</p>
+<div class="divider import-manual-divider"><span data-import-manual-title>ou cadastre manualmente</span></div>
+<p data-import-manual-hint>Preencha os dados do romaneio e adicione os itens com produto e quantidade.</p>
 <form id="new-manifest-form">
 <section class="panel manifest-data-panel"><div class="manifest-form-grid manifest-form-grid-primary">
 <label>Código<input name="number" required /></label>
