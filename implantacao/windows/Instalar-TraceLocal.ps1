@@ -460,6 +460,25 @@ function Wait-NodeRedHealthy {
         if ($LASTEXITCODE -eq 0 -and ([string]$health).Trim() -eq 'healthy') { return }
         Start-Sleep -Seconds 2
     }
+    # Instalacao nova sem Dala vinculada: o healthcheck do gateway exige ao
+    # menos um equipamento com Modbus confirmado, o que so existe depois do
+    # vinculo. Nesse caso o Node-RED em execucao e o esperado; siga adiante.
+    $running = & docker.exe inspect --format '{{.State.Running}}' $containerId
+    $webPortForCheck = if ($values.ContainsKey('WEB_PORT') -and $values['WEB_PORT']) { $values['WEB_PORT'] } else { '8080' }
+    try {
+        $gateway = Invoke-RestMethod -Uri "http://127.0.0.1:$webPortForCheck/api/equipamentos_gateway.php" -Headers @{ 'X-Device-Token' = [string]$values['TRACE_DEVICE_TOKEN'] } -TimeoutSec 5
+        if (([string]$running).Trim() -eq 'true' -and @($gateway.data).Count -eq 0) {
+            Write-Warning "Node-RED em execucao, mas sem Dala vinculada: o gateway so fica saudavel apos vincular a Dala e confirmar o CLP."
+            return
+        }
+    } catch {
+        $status = $null
+        if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode }
+        if (([string]$running).Trim() -eq 'true' -and $status -eq 401) {
+            Write-Warning "Node-RED em execucao; o token do gateway so e aceito depois da ativacao local e do vinculo da Dala."
+            return
+        }
+    }
     $logs = Invoke-TraceCompose -Arguments @("logs", "--no-color", "--tail=80", "node-red") 2>&1
     $diagnostic = ($logs | Out-String).Trim()
     throw "O Node-RED nao ficou saudavel; a instalacao foi interrompida. Logs recentes:`n$diagnostic"
