@@ -97,6 +97,93 @@ export function renderizarRelatorioCsv(element, resumo, documentRef = document) 
   if (lista.children.length) element.append(lista);
 }
 
+const ROTULOS_CAMPOS_PDF = {
+  codigo: "Número do romaneio",
+  data: "Data de carregamento",
+  expedidor: "Expedidor",
+  placa: "Placa do caminhão",
+  motorista: "Motorista",
+};
+
+const sacas = (quantidade) =>
+  `${Number(quantidade || 0).toLocaleString("pt-BR")} ${Number(quantidade) === 1 ? "saca" : "sacas"}`;
+
+/**
+ * Resumo da leitura do PDF em blocos: o que entrou no romaneio, os produtos
+ * que ficaram de fora por não estarem cadastrados (código, nome e sacas) e os
+ * campos que o operador precisa preencher. Usa textContent para não
+ * interpretar dados do arquivo.
+ */
+export function renderizarResumoPdf(element, { itensImportados, itensForaDaBase, camposAusentes }, documentRef = document) {
+  if (!element) return;
+  const criar = (tag, classe, texto) => {
+    const node = documentRef.createElement(tag);
+    if (classe) node.className = classe;
+    if (texto !== undefined) node.textContent = texto;
+    return node;
+  };
+  const somar = (itens) => itens.reduce((total, item) => total + (Number(item.quantity) || 0), 0);
+  const totalProdutos = itensImportados.length + itensForaDaBase.length;
+  const sacasImportadas = somar(itensImportados);
+  const sacasTotais = sacasImportadas + somar(itensForaDaBase);
+
+  element.append(criar(
+    "p",
+    "pdf-import-title",
+    itensForaDaBase.length
+      ? `${itensImportados.length} de ${plural(totalProdutos, "produto entrou", "produtos entraram")} no romaneio · ${sacasImportadas.toLocaleString("pt-BR")} de ${sacas(sacasTotais)}`
+      : `${plural(itensImportados.length, "produto entrou", "produtos entraram")} no romaneio · ${sacas(sacasImportadas)}`,
+  ));
+
+  if (itensForaDaBase.length) {
+    const bloco = criar("section", "pdf-import-block is-unregistered");
+    bloco.append(criar(
+      "p",
+      "pdf-import-block-title",
+      `${plural(itensForaDaBase.length, "produto não cadastrado", "produtos não cadastrados")} — ${itensForaDaBase.length === 1 ? "ficou" : "ficaram"} fora do romaneio`,
+    ));
+    const tabela = criar("table", "pdf-import-unregistered");
+    const cabecalho = criar("tr");
+    for (const titulo of ["Código", "Produto", "Sacas"]) cabecalho.append(criar("th", "", titulo));
+    tabela.append(cabecalho);
+    for (const item of itensForaDaBase) {
+      const linha = criar("tr");
+      linha.append(
+        criar("td", "", item.identifier || "—"),
+        criar("td", "", item.description || "Sem descrição"),
+        criar("td", "is-number", Number(item.quantity || 0).toLocaleString("pt-BR")),
+      );
+      tabela.append(linha);
+    }
+    // A lista rola dentro do aviso: muitos produtos fora da base não empurram
+    // o formulário do romaneio para baixo.
+    const rolagem = criar("div", "pdf-import-table-wrap");
+    rolagem.append(tabela);
+    bloco.append(rolagem);
+    bloco.append(criar(
+      "p",
+      "pdf-import-hint",
+      "Cadastre em Produtos e importe o PDF de novo, ou adicione o item à mão antes de cadastrar o romaneio.",
+    ));
+    element.append(bloco);
+  }
+
+  if (camposAusentes.length) {
+    const bloco = criar("section", "pdf-import-block");
+    bloco.append(criar("p", "pdf-import-block-title", "Preencha à mão — não encontrados no PDF"));
+    bloco.append(criar("p", "", camposAusentes.join(" · ")));
+    element.append(bloco);
+  }
+
+  element.append(criar(
+    "p",
+    "pdf-import-next",
+    itensImportados.length
+      ? "Confira os dados e clique em Cadastrar para criar o romaneio."
+      : "Nenhum produto do PDF está cadastrado. Cadastre os produtos e importe o PDF de novo.",
+  ));
+}
+
 export function bindPdfManifestImportForm({
   form,
   store,
@@ -108,6 +195,10 @@ export function bindPdfManifestImportForm({
 
   const feedback = documentRef.querySelector("#pdf-import-feedback");
   const showFeedback = (message, tone = "") => definirFeedback(feedback, message, tone);
+  const titulo = documentRef.querySelector("[data-import-manual-title]");
+  const dica = documentRef.querySelector("[data-import-manual-hint]");
+  const tituloOriginal = titulo?.textContent || "";
+  const dicaOriginal = dica?.textContent || "";
   nomeDoArquivo(form);
 
   form.addEventListener("submit", async (event) => {
@@ -129,39 +220,44 @@ export function bindPdfManifestImportForm({
         if (input && value) input.value = value;
       }
 
-      const itensImportados = Array.isArray(respostaPdf.items) ? respostaPdf.items : [];
+      // Só entram no romaneio os itens que existem na base de produtos; os
+      // demais são listados no aviso como não importados.
+      const itensLidos = Array.isArray(respostaPdf.items) ? respostaPdf.items : [];
+      const itensImportados = itensLidos.filter((item) => item.product_id);
+      const itensForaDaBase = itensLidos.filter((item) => !item.product_id);
       const itensRomaneio = documentRef.querySelector("#manifest-items tbody");
-      if (itensRomaneio && itensImportados.length > 0) {
+      if (itensRomaneio && itensLidos.length > 0) {
         itensRomaneio.innerHTML = "";
         for (const item of itensImportados) {
           itensRomaneio.insertAdjacentHTML(
             "beforeend",
-            renderManifestItem(store, item.product_id || "", item.quantity, item),
+            renderManifestItem(store, item.product_id, item.quantity, item),
           );
+        }
+        if (itensImportados.length === 0) {
+          itensRomaneio.insertAdjacentHTML("beforeend", renderManifestItem(store));
         }
       }
 
-      const labelsCampos = {
-        codigo: "código do pedido",
-        data: "data de carregamento (a data de hoje foi mantida)",
-        expedidor: "expedidor",
-        placa: "placa do caminhão",
-        motorista: "motorista",
-      };
-      const camposAusentes = (respostaPdf.missing || []).map((key) => labelsCampos[key] || key);
-      const itensSemProduto = Number(respostaPdf.unmatched_items || 0);
-      const quantidadeTotal = Number(respostaPdf.quantity_total || 0);
-      const partesMensagem = [
-        `Leitura concluída: ${itensImportados.length} item(ns), ${quantidadeTotal} sacas.`,
-      ];
-      if (itensSemProduto > 0) {
-        partesMensagem.push(`${itensSemProduto} item(ns) precisam de seleção manual do produto.`);
+      const camposAusentes = (respostaPdf.missing || []).map((key) => ROTULOS_CAMPOS_PDF[key] || key);
+      const tom = itensImportados.length === 0 && itensForaDaBase.length > 0
+        ? "error"
+        : itensForaDaBase.length || camposAusentes.length
+          ? "warning"
+          : "success";
+      showFeedback("", tom);
+      renderizarResumoPdf(feedback, { itensImportados, itensForaDaBase, camposAusentes }, documentRef);
+      // Com itens do PDF já no formulário, a seção de baixo deixa de ser
+      // "cadastro manual" e passa a ser a conferência do que foi importado; sem
+      // itens (inclusive numa segunda importação), volta ao texto original.
+      if (titulo) {
+        titulo.textContent = itensImportados.length > 0 ? "Confira os dados importados do PDF" : tituloOriginal;
       }
-      if (camposAusentes.length > 0) {
-        partesMensagem.push(`Não encontrados no PDF: ${camposAusentes.join(", ")}.`);
+      if (dica) {
+        dica.textContent = itensImportados.length > 0
+          ? "Revise os campos e os itens abaixo antes de clicar em Cadastrar."
+          : dicaOriginal;
       }
-      partesMensagem.push("Confira os dados e clique em Cadastrar para criar o romaneio.");
-      showFeedback(partesMensagem.join(" "), itensSemProduto || camposAusentes.length ? "warning" : "success");
     } catch (error) {
       showFeedback(error.message || "Não foi possível importar o PDF.", "error");
     } finally {

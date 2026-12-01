@@ -1,5 +1,5 @@
 /* Estilos da tela importar-romaneio; a base responsiva é compartilhada. */
-@import url("/css/responsive.css?v=202611260006");
+@import url("/css/responsive.css?v=202612010001");
 
 /* Mantém o formulário equilibrado: três campos principais e dois campos
    complementares que ocupam a largura disponível sem deixar uma coluna vazia. */
@@ -199,4 +199,85 @@
 
 #csv-import-feedback .csv-import-report-item.is-ignored {
   color: var(--muted);
+}
+
+/* Resumo da leitura do PDF: título, produtos fora da base, campos a preencher. */
+#pdf-import-feedback .pdf-import-title {
+  margin: 0;
+  font-weight: 700;
+}
+
+#pdf-import-feedback .pdf-import-block {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--yellow);
+  background: rgba(0, 0, 0, 0.03);
+  border-radius: 4px;
+}
+
+#pdf-import-feedback .pdf-import-block.is-unregistered {
+  border-left-color: var(--red);
+}
+
+#pdf-import-feedback .pdf-import-block p {
+  margin: 0;
+}
+
+#pdf-import-feedback .pdf-import-block-title {
+  font-weight: 600;
+  margin-bottom: 6px !important;
+}
+
+#pdf-import-feedback .pdf-import-table-wrap {
+  max-height: 220px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+#pdf-import-feedback .pdf-import-unregistered {
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+#pdf-import-feedback .pdf-import-unregistered th,
+#pdf-import-feedback .pdf-import-unregistered td {
+  padding: 3px 8px 3px 0;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+#pdf-import-feedback .pdf-import-unregistered th:first-child,
+#pdf-import-feedback .pdf-import-unregistered td:first-child {
+  width: 72px;
+}
+
+#pdf-import-feedback .pdf-import-unregistered th:last-child,
+#pdf-import-feedback .pdf-import-unregistered td:last-child {
+  width: 64px;
+  text-align: right;
+}
+
+#pdf-import-feedback .pdf-import-unregistered th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+#pdf-import-feedback .pdf-import-unregistered .is-number {
+  text-align: right;
+  white-space: nowrap;
+}
+
+#pdf-import-feedback .pdf-import-hint {
+  margin-top: 6px !important;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#pdf-import-feedback .pdf-import-next {
+  margin: 10px 0 0;
 }

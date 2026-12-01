@@ -52,7 +52,11 @@ if (!str_starts_with($binary, "%PDF-")) {
 
 set_time_limit(5);
 
-$text = pdf_extract_text($binary);
+try {
+    $text = pdf_extract_text($binary);
+} catch (RuntimeException $exception) {
+    json_response(["error" => $exception->getMessage()], 422);
+}
 if (trim($text) === "") {
     json_response(
         [
@@ -152,11 +156,29 @@ foreach ($productStatement->fetchAll() as $productRow) {
     }
 }
 
+// Modelos que trazem "código - descrição" na mesma célula identificam o produto
+// pelo código, qualquer que seja o campo de busca configurado.
+$codeLookup = [];
+$codeStatement = $pdo->prepare(
+    "SELECT id, code, name FROM produtos WHERE company_id = :company_id AND active = 1 AND code IS NOT NULL AND code <> ''",
+);
+$codeStatement->execute(["company_id" => $user["company_id"]]);
+foreach ($codeStatement->fetchAll() as $productRow) {
+    $normalizedCode = pdf_normalize(trim((string) $productRow["code"]));
+    if ($normalizedCode !== "" && !isset($codeLookup[$normalizedCode])) {
+        $codeLookup[$normalizedCode] = [
+            "id" => (int) $productRow["id"],
+            "name" => (string) $productRow["name"],
+            "code" => (string) $productRow["code"],
+        ];
+    }
+}
+
 $productLabel = trim((string) ($mapping["produto"] ?? $defaultMapping["produto"]));
 $quantityLabel = trim((string) ($mapping["quantidade"] ?? $defaultMapping["quantidade"]));
 $descriptionLabel = trim((string) ($mapping["descricao"] ?? $defaultMapping["descricao"]));
 try {
-    $items = pdf_parse_items($text, $productLabel, $quantityLabel, $descriptionLabel, $productLookup, $searchField);
+    $items = pdf_parse_items($text, $productLabel, $quantityLabel, $descriptionLabel, $productLookup, $searchField, $codeLookup);
 } catch (RuntimeException $exception) {
     json_response(["error" => $exception->getMessage()], 422);
 }

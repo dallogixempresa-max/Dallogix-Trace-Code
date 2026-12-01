@@ -1,6 +1,6 @@
-import { agora } from "../funcoes/relogio.js?v=202611260006";
-import { ClienteApi } from "../api/ClienteApi.js?v=202611260006";
-import { logFrontend } from "../utilitarios/LogFrontend.js?v=202611260006";
+import { agora } from "../funcoes/relogio.js?v=202612010001";
+import { ClienteApi } from "../api/ClienteApi.js?v=202612010001";
+import { logFrontend } from "../utilitarios/LogFrontend.js?v=202612010001";
 
 export const MAX_OFFLINE_OPERATIONS_PER_OWNER = 20;
 
