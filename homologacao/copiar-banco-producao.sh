@@ -8,6 +8,8 @@
 # scripts/backup_db.sh na produção. O banco atual do teste é salvo antes em
 # armazenamento/backups/antes-copia-producao/.
 set -euo pipefail
+# O sudo não inclui /usr/local/bin, onde algumas VMs têm o Docker.
+export PATH="/usr/local/sbin:/usr/local/bin:$PATH"
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=homologacao/comum.sh

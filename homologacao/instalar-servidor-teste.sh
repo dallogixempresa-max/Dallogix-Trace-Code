@@ -9,6 +9,8 @@
 # Pode ser executado de novo sem perder nada: cada etapa pula o que já existe.
 # Ele NUNCA toca a produção; tudo fica nesta VM.
 set -euo pipefail
+# O sudo não inclui /usr/local/bin, onde algumas VMs têm o Docker.
+export PATH="/usr/local/sbin:/usr/local/bin:$PATH"
 
 dominio="${1:-}"
 repo_ssh="${TRACE_HOMOLOG_REPO_SSH:-git@github.com:dallogixempresa-max/Dallogix-Trace-Homologacao.git}"
