@@ -13,9 +13,25 @@ RUN set -eux; \
         > /etc/yum.repos.d/mysql-community.repo; \
     rpm -e --nodeps mysql-community-server-minimal; \
     microdnf update --assumeyes; \
-    microdnf install --assumeyes --setopt=install_weak_deps=0 mysql-community-server-8.4.13-1.el9; \
+    v=8.4.13-1.el9; \
+    # O índice (repodata) do repo.mysql.com parou na 8.4.11, embora os .rpm da
+    # 8.4.13 estejam publicados. Sem a versão no índice, baixa os pacotes
+    # assinados direto e só instala se todas as assinaturas GPG conferirem.
+    if ! microdnf install --assumeyes --setopt=install_weak_deps=0 "mysql-community-server-$v"; then \
+        arch="$(uname -m)"; base="https://repo.mysql.com/yum/mysql-8.4-community/el/9/$arch"; \
+        d="$(mktemp -d)"; \
+        for p in common client-plugins libs client icu-data-files server; do \
+            curl -fsSL -o "$d/mysql-community-$p-$v.$arch.rpm" "$base/mysql-community-$p-$v.$arch.rpm"; \
+        done; \
+        rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-mysql; \
+        rpm -K "$d"/*.rpm; \
+        ! rpm -K "$d"/*.rpm | grep -Ev 'digests signatures OK$'; \
+        microdnf install --assumeyes --setopt=install_weak_deps=0 perl-interpreter numactl-libs net-tools procps-ng systemd; \
+        rpm -Uvh "$d"/*.rpm; \
+        rm -rf "$d"; \
+    fi; \
     microdnf clean all; \
-    test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' mysql-community-server)" = '8.4.13-1.el9'; \
+    test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' mysql-community-server)" = "$v"; \
     sed -i '/^[[:space:]]*log-error[[:space:]]*=/d' /etc/my.cnf; \
     ! grep -Eq '^[[:space:]]*log-error[[:space:]]*=' /etc/my.cnf; \
     test "$(id -u mysql)" = '999'; \
