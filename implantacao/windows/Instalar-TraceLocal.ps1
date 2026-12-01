@@ -596,7 +596,10 @@ try {
         throw "TRACE_MODBUS_HEARTBEAT_REGISTER deve ser um valor entre 0 e 65535."
     }
     $centralUrl = Get-CentralBaseUrl $values["TRACE_CENTRAL_URL"]
-    if ($centralUrl -eq 'https://trace.santocloud.com.br') {
+    # Em homologacao (TRACE_AMBIENTE=homologacao) o santocloud e o Central de teste
+    # e nao deve ser convertido para a producao.
+    $ambienteHomologacao = $values.ContainsKey('TRACE_AMBIENTE') -and $values['TRACE_AMBIENTE'] -eq 'homologacao'
+    if ($centralUrl -eq 'https://trace.santocloud.com.br' -and -not $ambienteHomologacao) {
         $centralUrl = 'https://trace.dallogix.com'
         Set-EnvValue $envPath 'TRACE_CENTRAL_URL' $centralUrl
         $values['TRACE_CENTRAL_URL'] = $centralUrl
