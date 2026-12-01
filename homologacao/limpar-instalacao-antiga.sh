@@ -64,4 +64,9 @@ if command -v docker >/dev/null 2>&1; then
   [[ -z "$vols" ]] || docker volume rm $vols >/dev/null
 fi
 rm -rf /opt/dallogix-trace /opt/dallogix-trace-git /opt/dallogix-trace-*
+# Chaves de deploy antigas (ex.: a do Dallogix-Trace-Code) ficam guardadas de
+# lado; o instalador gera uma chave nova só para o repositório de teste.
+if [[ -d /etc/dallogix-trace ]]; then
+  mv /etc/dallogix-trace "/etc/dallogix-trace.antiga-$(date +%Y%m%d-%H%M%S)"
+fi
 echo "Instalação antiga removida. Agora rode instalar-servidor-teste.sh."
