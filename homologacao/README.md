@@ -1,0 +1,112 @@
+# Homologação do Dallogix Trace
+
+Este repositório (**Dallogix-Trace-Homologacao**) é a cópia de teste do
+**Dallogix-Trace-Code**. Tudo o que é novo entra aqui primeiro, roda num
+servidor Oracle e num PC industrial de teste, e só depois de aprovado vai para
+o repositório de produção e para `trace.dallogix.com`.
+
+```
+ nova funcionalidade ──PR──► main (teste) ──5 min──► servidor de teste  (homolog.trace.dallogix.com)
+                                   │                       ▲
+                                   │                       └── PC industrial de teste
+                                   │
+                      aprovado ────┴──► enviar-para-producao.sh ──PR──► Dallogix-Trace-Code main
+                                                                          │
+                                                                tag vX.Y.Z (release atual)
+                                                                          ▼
+                                                                  trace.dallogix.com
+```
+
+## Regras
+
+1. Toda mudança nova vira um pull request **neste** repositório, para a `main`.
+   O GitHub gera o instalador de revisão do PC (`TraceSetup-review-N`) em cada PR.
+2. O que entra na `main` daqui sobe sozinho no servidor de teste em até 5 minutos.
+3. Só junte na `main` daqui o que você pretende levar para a produção. Se algo
+   reprovar no teste, reverta (`git revert`) antes de enviar.
+4. Aprovado no servidor e no PC de teste: rode `homologacao/enviar-para-producao.sh`
+   e aceite o pull request no Dallogix-Trace-Code. A produção continua mudando só
+   pelo processo de release já existente (tag `vX.Y.Z`).
+5. Depois que a produção aceitar, rode `homologacao/sincronizar-com-producao.sh`
+   para o teste ficar igual à produção.
+
+A produção e o teste nunca compartilham senhas, tokens, banco ou endereço. Os
+workflows de release só rodam no repositório de produção (guarda
+`github.repository` em `.github/workflows/windows-installer.yml`): criar uma tag
+aqui não publica nada.
+
+## Servidor de teste (VM Oracle)
+
+Pré-requisitos, feitos uma vez por você:
+
+- VM Oracle Linux 9 (pode ser Ampere A1 com 1 OCPU e 6 GB dentro da franquia).
+- Lista de segurança/NSG da OCI liberando entrada TCP 80 e 443 (e SSH só do seu IP).
+- Registro DNS A `homolog.trace.dallogix.com` apontando para o IP público da VM.
+
+Instalação (na VM, como root):
+
+```bash
+curl -fsSL -o instalar-servidor-teste.sh \
+  https://raw.githubusercontent.com/dallogixempresa-max/Dallogix-Trace-Homologacao/main/homologacao/instalar-servidor-teste.sh
+# repositório privado: copie o arquivo pelo scp se o curl pedir login
+bash instalar-servidor-teste.sh homolog.trace.dallogix.com
+```
+
+Na primeira execução o script mostra uma chave pública: cadastre em
+**Settings → Deploy keys** deste repositório (sem permissão de escrita) e rode
+o script de novo. Ele instala Docker, Caddy (HTTPS automático), o código em
+`/opt/dallogix-trace-git`, gera um `.env` com senhas novas a partir de
+`homologacao/env.homologacao.example` e liga o deploy automático da `main`
+(`homologacao/systemd/homologacao.conf`).
+
+### Dados: cópia da produção
+
+Na **produção** (só leitura do banco, não para nada):
+
+```bash
+cd /opt/dallogix-trace-git
+sudo TRACE_COMPOSE_ENV_FILE=.env TRACE_COMPOSE_PRODUCTION=1 \
+  bash scripts/backup_db.sh /root/para-homologacao
+```
+
+Copie o `.sql` e o `.sql.sha256` gerados para o servidor de teste e rode lá:
+
+```bash
+cd /opt/dallogix-trace-git
+sudo bash homologacao/copiar-banco-producao.sh /root/trace_local_XXXX.sql --confirmar
+```
+
+O script se recusa a rodar se o `.env` não tiver `TRACE_AMBIENTE=homologacao`
+ou se o `APP_URL` for o da produção. Ele salva o banco de teste anterior,
+importa a cópia, aplica as migrations da versão em teste e confere a saúde.
+Usuários e senhas ficam iguais aos da produção. Sem cópia, crie a conta mestre
+com `scripts/provision_first_admin.php` como descrito em `deploy/oracle/README.md`.
+
+## PC industrial de teste (Windows)
+
+1. Instale com o `TraceSetup.exe` (release atual ou o de revisão de um PR daqui).
+   Na etapa do Central informe `https://homolog.trace.dallogix.com`, nunca o da produção.
+2. Vincule o PC a uma Dala no Central de **teste**.
+3. Para receber cada nova versão de teste, rode como Administrador:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File C:\DallogixTrace\homologacao\windows\Atualizar-PC-Teste.ps1
+   ```
+
+   Na primeira vez, copie o script deste repositório para o PC. Ele desativa a
+   atualização automática de produção do PC, confere que o `.env` não aponta para
+   `trace.dallogix.com`, baixa a `main` daqui, copia o código preservando `.env`,
+   `config` e `armazenamento`, reconstrói os contêineres e aplica as migrations.
+
+Sem CLP ligado, use o simulador Modbus (perfil `simulation`). Com CLP real, as
+escritas continuam bloqueadas até vincular a Dala e habilitar explicitamente.
+
+## Enviar para a produção
+
+```bash
+git clone https://github.com/dallogixempresa-max/Dallogix-Trace-Homologacao.git
+cd Dallogix-Trace-Homologacao
+bash homologacao/enviar-para-producao.sh      # cria a branch homologado/AAAAMMDD-HHMM no Dallogix-Trace-Code
+# abra e aceite o PR no link mostrado; depois faça a release normal (tag vX.Y.Z)
+bash homologacao/sincronizar-com-producao.sh  # deixa o teste igual à produção
+```
