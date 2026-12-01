@@ -116,6 +116,7 @@ if [[ ! -f "$env_file" ]]; then
 else
   echo "Mantido o $env_file existente."
 fi
+grep -q '^COMPOSE_PROFILES=' "$env_file" || echo 'COMPOSE_PROFILES=' >> "$env_file"
 . "$root_dir/homologacao/comum.sh"
 homolog_exigir_servidor_de_teste "$env_file"
 
