@@ -93,7 +93,8 @@ if ($action === "FINALIZE_EXPIRED") {
             // resultado do leitor (código ou ERROR) que chegou antes dele. Pulso
             // que ninguém reclamou é "pulso extra" do CLP: fica registrado para
             // auditoria, não conta na meta, não vira falha e não pede foto.
-            if (trace_scanner_link_mode() === "leitura_antes_do_pulso") {
+            // No modo "leitor" todo pulso é só conferência: mesmo tratamento.
+            if (in_array(trace_scanner_link_mode(), ["leitura_antes_do_pulso", "leitor"], true)) {
                 $pdo->prepare(
                     "UPDATE eventos_sensor SET conta_na_meta_origem = 0, conta_na_meta = 0
                      WHERE id = :sensor_event_id AND carregamento_id = :loading_id",
@@ -408,7 +409,9 @@ try {
     $modbusPassageFromMs = $deviceDetectedAt !== null && $detectedAtEpochMs !== null
         ? trace_modbus_passage_from_ms($payload["modbus_passage_from_epoch_ms"] ?? null, $eventAtEpochMs)
         : null;
-    $countsTowardPlan = !ServicoPausasCarregamento::estaNaPausa(
+    // Modo "leitor": a saca é o resultado do leitor (leituras.php); o pulso M2052
+    // fica gravado só para conferência e não conta na meta nem no Central.
+    $countsTowardPlan = trace_scanner_link_mode() !== "leitor" && !ServicoPausasCarregamento::estaNaPausa(
         $pdo,
         (int) $loadingId,
         $eventAtEpochMs,

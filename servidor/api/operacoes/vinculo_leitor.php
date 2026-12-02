@@ -41,6 +41,10 @@ function trace_scanner_link_mode(): string
     if ($raw === "janela") {
         return "janela";
     }
+    // "leitor": cada resultado do leitor é uma saca (PDV); o M2052 é só conferência.
+    if (in_array($raw, ["leitor", "contar_pelo_leitor", "pdv"], true)) {
+        return "leitor";
+    }
     return $raw === "leitura_antes_do_pulso" ? "leitura_antes_do_pulso" : "sequencial";
 }
 

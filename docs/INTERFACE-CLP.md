@@ -453,3 +453,19 @@ No modo `leitura_antes_do_pulso`:
   ser lida antes dele, o código dessa próxima saca é absorvido pela anterior.
 - Enquanto o pulso extra não é fechado pelo prazo de segurança, a tela pode
   mostrar a saca a mais por alguns segundos; o total final fica certo.
+
+## Modo `leitor` (PDV de mercado)
+
+Pedido do Thiago em 02/12/2026: o Trace funciona como o caixa de um mercado.
+Ligue com `TRACE_SCANNER_LINK_MODE=leitor`.
+
+- Cada resultado do leitor é uma saca, na hora, sem esperar pulso e sem tempo
+  no software: código lido soma 1 com o produto (VALIDO ou PRODUTO_INCORRETO);
+  `ERROR` soma 1 como `SEM_LEITURA`, com foto e ocorrência.
+- A meta, a parada no fim e o excesso usam essas sacas.
+- O pulso M2052 continua sendo gravado só para conferência: não conta, não vai
+  para a meta do Central e não vira falha nem pede foto.
+- Com a esteira parada (carga pausada), o resultado vai para "Leituras sem
+  passagem" (`ESTEIRA_PARADA`) e não conta.
+- **Requisito:** o leitor precisa mandar **um resultado por saca** (sem
+  repique). ERROR seguido de código para o mesmo saco conta 2.

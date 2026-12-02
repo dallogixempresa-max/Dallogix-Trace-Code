@@ -168,9 +168,59 @@ if (!in_array($loading["state"], ["CARREGANDO", "FINALIZANDO", "PAUSADO", "FINAL
     );
 }
 
+// Modo "leitor" (PDV de mercado): cada resultado do leitor é uma saca. O código
+// soma 1 com o produto; o ERROR soma 1 como SEM_LEITURA (foto e ocorrência). A
+// passagem é criada aqui, no horário da captura; o pulso M2052 do CLP fica só
+// como conferência (sensor_eventos.php grava sem contar). Sem tempo no software:
+// o leitor é configurado para um resultado por saca (sem repique).
+$readerCountsMode = trace_scanner_link_mode() === "leitor" && ($barcode !== "" || $noRead);
+if ($readerCountsMode) {
+    if (!in_array($loading["state"], ["CARREGANDO", "FINALIZANDO"], true)) {
+        $pdo->rollBack();
+        responder_json(
+            ["error" => "A esteira está parada; só é aceita a leitura que corresponde a uma passagem já detectada pelo sensor."],
+            409,
+        );
+    }
+    $readerEventUuid = trace_uuid_v4();
+    $readerEventAtMs = $scannerObservedAtMs;
+    $readerCounts = !\App\Aplicacao\ServicoPausasCarregamento::estaNaPausa($pdo, (int) $loadingId, $readerEventAtMs);
+    $pdo->prepare(
+        "INSERT INTO eventos_sensor
+            (carregamento_id, equipment_id, event_uuid, detected_at, device_detected_at,
+             event_at_epoch_ms, modbus_passage_from_epoch_ms, conta_na_meta_origem, conta_na_meta, debounce_ms)
+         VALUES (:carregamento_id, :equipment_id, :event_uuid, NOW(3), :device_detected_at,
+                 :event_at_epoch_ms, NULL, :conta_na_meta_origem, :conta_na_meta, 0)",
+    )->execute([
+        "carregamento_id" => $loadingId,
+        "equipment_id" => $loading["equipment_id"],
+        "event_uuid" => $readerEventUuid,
+        "device_detected_at" => trace_epoch_ms_to_sql_datetime($readerEventAtMs),
+        "event_at_epoch_ms" => $readerEventAtMs,
+        "conta_na_meta_origem" => 1,
+        "conta_na_meta" => $readerCounts ? 1 : 0,
+    ]);
+    $sensorEventId = (int) $pdo->lastInsertId();
+    record_operational_event(
+        $pdo,
+        $usuarioAtor,
+        "SENSOR_EVENTO_RECEBIDO",
+        "sensor_event",
+        $sensorEventId,
+        [
+            "carregamento_id" => (int) $loadingId,
+            "event_uuid" => $readerEventUuid,
+            "event_at_epoch_ms" => $readerEventAtMs,
+            "conta_na_meta" => $readerCounts,
+            "source" => "leitor",
+            "scanner_correlated_reading_id" => null,
+        ],
+    );
+}
+
 $loadingValidCount = 0;
 $scannerMatch = null;
-if (($barcode !== "" || $noRead) && ($dispositivoScanner !== null || !$sensorEventId)) {
+if (!$readerCountsMode && ($barcode !== "" || $noRead) && ($dispositivoScanner !== null || !$sensorEventId)) {
     $scannerMatch = trace_scanner_event_match(
         $pdo,
         (int) $loadingId,
@@ -302,7 +352,7 @@ if ($dispositivoScanner !== null) {
 }
 // A substituição do ERROR já conferiu a passagem (mais recente, com o ERROR do
 // leitor); as conferências abaixo são da passagem em aberto da regra normal.
-if ($dispositivoScanner !== null && $errorUpgrade === null) {
+if ($dispositivoScanner !== null && $errorUpgrade === null && !$readerCountsMode) {
     if ($scannerMatch["ambiguous"] || $scannerMatch["best"] === null
         || $scannerMatch["best"]["sensor_event_id"] !== $sensorEventId) {
         $pdo->rollBack();
@@ -726,7 +776,7 @@ $stopDetails = $wrongProductStop;
 // registro do pulso a contagem ignora pulsos ainda sem resultado).
 $goalCheck = null;
 if ($sensorEventId && $errorUpgrade === null && $countsTowardPlan && $wrongProductStop === null
-    && trace_scanner_link_mode() === "leitura_antes_do_pulso") {
+    && in_array(trace_scanner_link_mode(), ["leitura_antes_do_pulso", "leitor"], true)) {
     $goalEventAtMs = (int) ($sensorEvent["event_at_epoch_ms"] ?? 0);
     if ($goalEventAtMs < 1) {
         $goalEventAtMs = $sensorEvent["device_detected_at"] !== null
