@@ -58,9 +58,15 @@ export class ServicoLeiturasOperacionais {
     return this.state.pendingReadings;
   }
 
-  async registerScannerReading(rawBarcode, scannerReceivedAtEpochMs = Date.now()) {
-    const loadingId = Number(this.state.loadingId) || 0;
-    if (!loadingId || !["CARREGANDO", "FINALIZANDO", "PAUSADO"].includes(this.state.operationalState)) {
+  async registerScannerReading(rawBarcode, scannerReceivedAtEpochMs = Date.now(), cargaDaCaptura = null) {
+    // Modo leitor (PDV): o resultado do leitor é a saca e não há pulso que a
+    // conte depois. A tela já aceitou a captura (operação ativa na hora da
+    // leitura); ela vai para a carga da captura mesmo que o estado ou a carga da
+    // tela mudem antes do envio. O servidor decide pela hora da captura (conta,
+    // excesso ou "Leituras sem passagem"), então nada é descartado aqui.
+    const modoLeitor = this.state.scannerLinkMode === "leitor";
+    const loadingId = (modoLeitor && Number(cargaDaCaptura)) || Number(this.state.loadingId) || 0;
+    if (!loadingId || (!modoLeitor && !["CARREGANDO", "FINALIZANDO", "PAUSADO"].includes(this.state.operationalState))) {
       throw new Error("Não há carregamento ativo para associar a leitura do leitor.");
     }
 
@@ -79,19 +85,21 @@ export class ServicoLeiturasOperacionais {
       barcode,
       scanner_received_at_epoch_ms: receivedAt,
     });
-    // Modo leitor (PDV): o resultado do leitor é a saca e não há pulso que a
-    // conte depois. Falha de rede, timeout, 5xx e 429 esgotado não podem perder
-    // a leitura: ela vai para a fila offline durável (IndexedDB) com o MESMO
-    // X-Trace-Offline-ID do primeiro envio; o servidor deduplica o reenvio.
-    const leitorConta = this.state.scannerLinkMode === "leitor" && typeof this.guardarOperacaoOffline === "function";
-    const guardarNaFila = async (motivo) => {
+    // Falha de rede, timeout, 5xx, 429 esgotado e sessão/CSRF vencidos (401/419)
+    // não podem perder a leitura: ela vai para a fila offline durável
+    // (IndexedDB) com o MESMO X-Trace-Offline-ID do primeiro envio; o servidor
+    // deduplica o reenvio.
+    const leitorConta = modoLeitor && typeof this.guardarOperacaoOffline === "function";
+    const guardarNaFila = async (motivo, { enviarAgora = false } = {}) => {
       const offlineId = await this.guardarOperacaoOffline({
         url: "/api/leituras.php",
         method: "POST",
         body,
         eventId: offlineEventId,
       });
-      this.agendarEnvioPendencias();
+      // Atrás de outras leituras: a fila é enviada na hora, em ordem, para a
+      // saca da meta não esperar o próximo ciclo de reenvio (parada atrasada).
+      this.agendarEnvioPendencias({ imediato: enviarAgora });
       return {
         queued: true,
         offline_id: offlineId,
@@ -102,7 +110,7 @@ export class ServicoLeiturasOperacionais {
     };
     // Já há leitura esperando na fila: esta vai atrás, para manter a ordem das sacas.
     if (leitorConta && await this.temLeiturasNaFila().catch(() => false)) {
-      return guardarNaFila("fila com leituras pendentes");
+      return guardarNaFila("fila com leituras pendentes", { enviarAgora: true });
     }
     // A passagem pode chegar ao servidor até ~1,5 s depois da detecção quando
     // um deadlock faz o Node-RED reenviá-la. Espere até 3 s contados da
@@ -114,7 +122,7 @@ export class ServicoLeiturasOperacionais {
     let associationWaitApplied = false;
     let transientRetryCount = 0;
     let rateLimitedRetryCount = 0;
-    while (Number(this.state.loadingId) === loadingId) {
+    while (leitorConta || Number(this.state.loadingId) === loadingId) {
       let response;
       try {
         response = await this.api.fetch("/api/leituras.php", {
@@ -173,7 +181,7 @@ export class ServicoLeiturasOperacionais {
         }
       }
 
-      if (leitorConta && (response.status >= 500 || [408, 429].includes(response.status))) {
+      if (leitorConta && (response.status >= 500 || [401, 408, 419, 429].includes(response.status))) {
         return guardarNaFila(`HTTP ${response.status}`);
       }
       const result = await this.jsonResponse(response, "Não foi possível registrar a leitura do leitor.");
@@ -186,9 +194,8 @@ export class ServicoLeiturasOperacionais {
       }
       return result.data;
     }
-    // A carga trocou durante as novas tentativas: no modo leitor a saca já
-    // passou e é desta carga, então segue pela fila em vez de sumir.
-    if (leitorConta) return guardarNaFila("carga trocada durante o envio");
+    // Outros modos: a carga trocou durante as novas tentativas. (No modo leitor
+    // o envio segue para a carga da captura e não sai do laço por aqui.)
     return null;
   }
 

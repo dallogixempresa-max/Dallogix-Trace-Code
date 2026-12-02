@@ -122,7 +122,7 @@ test("AutoID HID entrega sequências de teclado ao Trace sem tornar o visor edit
   assert.doesNotMatch(desktopHost, /GetClipboardSequenceNumber|ForwardScannerClipboardUpdate|trace-scanner-clipboard/);
   assert.match(application, /createHidScannerCapture/);
   assert.match(application, /document\.addEventListener\("keydown", capture\.handleKeyDown, \{ capture: true \}\)/);
-  assert.match(application, /store\.registerScannerReading\(barcode, capturedAtEpochMs\)/);
+  assert.match(application, /store\.registerScannerReading\(barcode, capturedAtEpochMs, loadingId\)/);
   assert.match(application, /\["CARREGANDO", "FINALIZANDO", "PAUSADO"\]\.includes\(store\.state\.operationalState\)/);
   assert.match(operationalReadingService, /\["CARREGANDO", "FINALIZANDO", "PAUSADO"\]\.includes\(this\.state\.operationalState\)/);
   assert.match(operationalReadingService, /X-Trace-Offline-ID/);

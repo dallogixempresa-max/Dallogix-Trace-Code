@@ -1,5 +1,5 @@
-const CACHE_NAME = "trace-shell-20261202-modo-leitor-01";
-const APPLICATION_ASSET_VERSION = "202612020001";
+const CACHE_NAME = "trace-shell-20261202-modo-leitor-02";
+const APPLICATION_ASSET_VERSION = "202612020002";
 const PRECACHE_CONCURRENCY = 4;
 const SHELL = [
   "/",

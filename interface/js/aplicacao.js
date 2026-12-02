@@ -1,42 +1,42 @@
 import {
   configurarSessaoPorAba,
-} from "./sessao.js?v=202612020001";
-import { ClienteApi } from "./api/ClienteApi.js?v=202612020001";
-import { confirmarAcao, limparNotificacao, notificar, solicitarTexto } from "./componentes/notificacoes.js?v=202612020001";
-import { setFormFeedback } from "./componentes/form-feedback.js?v=202612020001";
-import { ServicoOperacao } from "./servicos/ServicoOperacao.js?v=202612020001";
-import { ArmazenamentoTrace } from "./classes/ArmazenamentoTrace.js?v=202612020001";
-import { FORM_ACTIONS } from "./constantes/acoes.js?v=202612020001";
-import { changeOperationLoading, linhaItemRomaneio } from "./controladores/operacao.js?v=202612020001";
-import { createOperationalRealtimeController } from "./controladores/tempo-real.js?v=202612020001";
-import { createPageRefreshController } from "./controladores/page-refresh.js?v=202612020001";
-import { createDalaStatusRealtimeController } from "./controladores/status-dalas-tempo-real.js?v=202612020001";
-import { createMachineCommandQueue } from "./controladores/comandos-maquina.js?v=202612020001";
-import { criarRegistroTelas } from "./controladores/registro-telas.js?v=202612020001";
-import { criarTratadorAcoesNavegacao } from "./controladores/acoes-navegacao.js?v=202612020001";
-import { criarTratadorAcoesAdministracao } from "./controladores/acoes-administracao.js?v=202612020001";
-import { criarTratadorAcoesOperacionais } from "./controladores/acoes-operacionais.js?v=202612020001";
-import { criarTratadorAcoesDiagnostico } from "./controladores/acoes-diagnostico.js?v=202612020001";
-import { criarTratadorAcoesCadastros } from "./controladores/acoes-cadastros.js?v=202612020001";
-import { criarTratadorAcoesInterface, instalarInteracoesGlobaisInterface } from "./controladores/acoes-interface.js?v=202612020001";
-import { criarTratadorAcoesRelatorios } from "./controladores/acoes-relatorios.js?v=202612020001";
-import { criarDelegacaoAcoes, criarDespachanteAcoes } from "./controladores/despachante-acoes.js?v=202612020001";
-import { criarCarregadorPaginas } from "./controladores/carregador-paginas.js?v=202612020001";
-import { createLiveViewController } from "./controladores/estado-visualizacao.js?v=202612020001";
-import { createHidScannerCapture, isScannerNoReadMarker, resultadoCompletoDoLeitor, separarResultadosDoLeitor, separarTempoDeLeitura } from "./controladores/captura-leitor-hid.js?v=202612020001";
-import { aguardandoPassagemM2052 } from "./funcoes/leituras-sem-passagem.js?v=202612020001";
-import { createLocalConnectivityController } from "./controladores/conectividade-local.js?v=202612020001";
-import { bindManifestCreationForm, bindManifestEditForm } from "./controladores/formulario-romaneio.js?v=202612020001";
-import { bindProductForm } from "./controladores/formulario-produto.js?v=202612020001";
-import { bindDalaCreationForm, bindDalaEditForm } from "./controladores/formulario-dala.js?v=202612020001";
-import { bindCsvManifestImportForm, bindPdfManifestImportForm } from "./controladores/formulario-importacao-romaneio.js?v=202612020001";
-import { bindAdministrativeForms } from "./controladores/formularios-administrativos.js?v=202612020001";
-import { bindOperationalForms } from "./controladores/formularios-operacionais.js?v=202612020001";
-import { bindPageForms } from "./controladores/formularios-telas.js?v=202612020001";
+} from "./sessao.js?v=202612020002";
+import { ClienteApi } from "./api/ClienteApi.js?v=202612020002";
+import { confirmarAcao, limparNotificacao, notificar, solicitarTexto } from "./componentes/notificacoes.js?v=202612020002";
+import { setFormFeedback } from "./componentes/form-feedback.js?v=202612020002";
+import { ServicoOperacao } from "./servicos/ServicoOperacao.js?v=202612020002";
+import { ArmazenamentoTrace } from "./classes/ArmazenamentoTrace.js?v=202612020002";
+import { FORM_ACTIONS } from "./constantes/acoes.js?v=202612020002";
+import { changeOperationLoading, linhaItemRomaneio } from "./controladores/operacao.js?v=202612020002";
+import { createOperationalRealtimeController } from "./controladores/tempo-real.js?v=202612020002";
+import { createPageRefreshController } from "./controladores/page-refresh.js?v=202612020002";
+import { createDalaStatusRealtimeController } from "./controladores/status-dalas-tempo-real.js?v=202612020002";
+import { createMachineCommandQueue } from "./controladores/comandos-maquina.js?v=202612020002";
+import { criarRegistroTelas } from "./controladores/registro-telas.js?v=202612020002";
+import { criarTratadorAcoesNavegacao } from "./controladores/acoes-navegacao.js?v=202612020002";
+import { criarTratadorAcoesAdministracao } from "./controladores/acoes-administracao.js?v=202612020002";
+import { criarTratadorAcoesOperacionais } from "./controladores/acoes-operacionais.js?v=202612020002";
+import { criarTratadorAcoesDiagnostico } from "./controladores/acoes-diagnostico.js?v=202612020002";
+import { criarTratadorAcoesCadastros } from "./controladores/acoes-cadastros.js?v=202612020002";
+import { criarTratadorAcoesInterface, instalarInteracoesGlobaisInterface } from "./controladores/acoes-interface.js?v=202612020002";
+import { criarTratadorAcoesRelatorios } from "./controladores/acoes-relatorios.js?v=202612020002";
+import { criarDelegacaoAcoes, criarDespachanteAcoes } from "./controladores/despachante-acoes.js?v=202612020002";
+import { criarCarregadorPaginas } from "./controladores/carregador-paginas.js?v=202612020002";
+import { createLiveViewController } from "./controladores/estado-visualizacao.js?v=202612020002";
+import { createHidScannerCapture, isScannerNoReadMarker, resultadoCompletoDoLeitor, separarResultadosDoLeitor, separarTempoDeLeitura } from "./controladores/captura-leitor-hid.js?v=202612020002";
+import { aguardandoPassagemM2052 } from "./funcoes/leituras-sem-passagem.js?v=202612020002";
+import { createLocalConnectivityController } from "./controladores/conectividade-local.js?v=202612020002";
+import { bindManifestCreationForm, bindManifestEditForm } from "./controladores/formulario-romaneio.js?v=202612020002";
+import { bindProductForm } from "./controladores/formulario-produto.js?v=202612020002";
+import { bindDalaCreationForm, bindDalaEditForm } from "./controladores/formulario-dala.js?v=202612020002";
+import { bindCsvManifestImportForm, bindPdfManifestImportForm } from "./controladores/formulario-importacao-romaneio.js?v=202612020002";
+import { bindAdministrativeForms } from "./controladores/formularios-administrativos.js?v=202612020002";
+import { bindOperationalForms } from "./controladores/formularios-operacionais.js?v=202612020002";
+import { bindPageForms } from "./controladores/formularios-telas.js?v=202612020002";
 import { el, esc } from "./funcoes/html.js";
-import { rotuloEstado } from "./funcoes/rotulos.js?v=202612020001";
-import { logFrontend, configurarTransporteLogs } from "./utilitarios/LogFrontend.js?v=202612020001";
-import { estadoErro } from "./componentes/estados.js?v=202612020001";
+import { rotuloEstado } from "./funcoes/rotulos.js?v=202612020002";
+import { logFrontend, configurarTransporteLogs } from "./utilitarios/LogFrontend.js?v=202612020002";
+import { estadoErro } from "./componentes/estados.js?v=202612020002";
 import {
   LEGACY_PAGE_IDS,
   NAV_GROUPS,
@@ -45,22 +45,34 @@ import {
   PAGE_PATHS,
   ROLE_LABELS,
   ROLE_PAGES,
-} from "./configuracaoAplicacao.js?v=202612020001";
+} from "./configuracaoAplicacao.js?v=202612020002";
 
 configurarSessaoPorAba();
 
 const store = new ArmazenamentoTrace();
 let sessionRedirectStarted = false;
+// Modo leitor: capturas do leitor ainda em processamento na tela. Com a sessão
+// vencida (401) a ida ao login espera elas irem para a fila offline; trocar de
+// página antes descartaria as sacas que ainda estão só na memória.
+const leitorEmProcessamento = { quantidade: 0, aoTerminar: null };
+const irParaLogin = () => {
+  if (sessionRedirectStarted || currentPage === "login") return;
+  sessionRedirectStarted = true;
+  try {
+    sessionStorage.setItem("trace-login-message", "Sua sessão expirou. Entre novamente no sistema.");
+  } catch (error) {
+    logFrontend.aviso("sessao.expirada.mensagem", error);
+  }
+  window.location.replace(pagePath("login"));
+};
 const api = new ClienteApi({
   onUnauthorized: () => {
     if (sessionRedirectStarted || currentPage === "login") return;
-    sessionRedirectStarted = true;
-    try {
-      sessionStorage.setItem("trace-login-message", "Sua sessão expirou. Entre novamente no sistema.");
-    } catch (error) {
-      logFrontend.aviso("sessao.expirada.mensagem", error);
+    if (leitorEmProcessamento.quantidade > 0) {
+      leitorEmProcessamento.aoTerminar = irParaLogin;
+      return;
     }
-    window.location.replace(pagePath("login"));
+    irParaLogin();
   },
 });
 const servicoOperacao = new ServicoOperacao(store);
@@ -70,43 +82,43 @@ let companyViewSignature = "";
 let sidebarPreferenceWarningReported = false;
 const registroTelas = criarRegistroTelas({
   dashboard: () =>
-    import("../telas/painel/painel.js?v=202612020001").then(({ dashboard }) => dashboard),
+    import("../telas/painel/painel.js?v=202612020002").then(({ dashboard }) => dashboard),
   manifests: () =>
-    import("../telas/romaneios/romaneios.js?v=202612020001").then(({ manifests }) => manifests),
+    import("../telas/romaneios/romaneios.js?v=202612020002").then(({ manifests }) => manifests),
   import: () =>
-    import("../telas/importar-romaneio/importar-romaneio.js?v=202612020001").then(({ importScreen }) => importScreen),
+    import("../telas/importar-romaneio/importar-romaneio.js?v=202612020002").then(({ importScreen }) => importScreen),
   division: () =>
-    import("../telas/divisao-carga/divisao-carga.js?v=202612020001").then(({ division }) => division),
+    import("../telas/divisao-carga/divisao-carga.js?v=202612020002").then(({ division }) => division),
   work: () =>
-    import("../telas/operacao/operacao.js?v=202612020001").then(({ work }) => work),
+    import("../telas/operacao/operacao.js?v=202612020002").then(({ work }) => work),
   occurrences: () =>
-    import("../telas/ocorrencias/ocorrencias.js?v=202612020001").then(({ occurrences }) => occurrences),
+    import("../telas/ocorrencias/ocorrencias.js?v=202612020002").then(({ occurrences }) => occurrences),
   products: () =>
-    import("../telas/produtos/produtos.js?v=202612020001").then(({ products }) => products),
+    import("../telas/produtos/produtos.js?v=202612020002").then(({ products }) => products),
   alerts: () =>
-    import("../telas/alertas/alertas.js?v=202612020001").then(({ alerts }) => alerts),
+    import("../telas/alertas/alertas.js?v=202612020002").then(({ alerts }) => alerts),
   settings: () =>
-    import("../telas/configuracoes/configuracoes.js?v=202612020001").then(({ settings }) => settings),
+    import("../telas/configuracoes/configuracoes.js?v=202612020002").then(({ settings }) => settings),
   dalas: () =>
-    import("../telas/dalas/dalas.js?v=202612020001").then(({ dalas }) => dalas),
+    import("../telas/dalas/dalas.js?v=202612020002").then(({ dalas }) => dalas),
   dala: () =>
-    import("../telas/visualizar-dala/visualizar-dala.js?v=202612020001").then(({ dalaView }) => dalaView),
+    import("../telas/visualizar-dala/visualizar-dala.js?v=202612020002").then(({ dalaView }) => dalaView),
   "dala-edit": () =>
-    import("../telas/editar-dala/editar-dala.js?v=202612020001").then(({ dalaEdit }) => dalaEdit),
+    import("../telas/editar-dala/editar-dala.js?v=202612020002").then(({ dalaEdit }) => dalaEdit),
   manifest: () =>
-    import("../telas/romaneio/romaneio.js?v=202612020001").then(({ manifestView }) => manifestView),
+    import("../telas/romaneio/romaneio.js?v=202612020002").then(({ manifestView }) => manifestView),
   "manifest-edit": () =>
-    import("../telas/editar-romaneio/editar-romaneio.js?v=202612020001").then(({ manifestEdit }) => manifestEdit),
+    import("../telas/editar-romaneio/editar-romaneio.js?v=202612020002").then(({ manifestEdit }) => manifestEdit),
   companies: () =>
-    import("../telas/empresas/empresas.js?v=202612020001").then(({ companies }) => companies),
+    import("../telas/empresas/empresas.js?v=202612020002").then(({ companies }) => companies),
   "master-home": () =>
-    import("../telas/painel-dallogix/painel-dallogix.js?v=202612020001").then(({ masterHome }) => masterHome),
+    import("../telas/painel-dallogix/painel-dallogix.js?v=202612020002").then(({ masterHome }) => masterHome),
   company: () =>
-    import("../telas/empresa/empresa.js?v=202612020001").then(({ company }) => company),
+    import("../telas/empresa/empresa.js?v=202612020002").then(({ company }) => company),
   users: () =>
-    import("../telas/usuarios/usuarios.js?v=202612020001").then(({ users }) => users),
+    import("../telas/usuarios/usuarios.js?v=202612020002").then(({ users }) => users),
   "error-logs": () =>
-    import("../telas/logs-erros/logs-erros.js?v=202612020001").then(({ errorLogs }) => errorLogs),
+    import("../telas/logs-erros/logs-erros.js?v=202612020002").then(({ errorLogs }) => errorLogs),
 });
 const screens = registroTelas.telas;
 const FAST_STATUS_PAGES = new Set([
@@ -403,7 +415,7 @@ const conectividadeLocal = createLocalConnectivityController({
   refreshSettingsView: () => refreshSettingsStatusView(),
   render: () => render(),
   logWarning: (...args) => logFrontend.aviso(...args),
-  serviceWorkerUrl: "/service-worker.js?v=202612020001",
+  serviceWorkerUrl: "/service-worker.js?v=202612020002",
 });
 
 function waitForDocumentStyles() {
@@ -424,13 +436,13 @@ function waitForDocumentStyles() {
 // tela que tem CSS próprio precisa garantir seu arquivo e sua versão antes do
 // primeiro render, inclusive quando a rota inicial veio de outra página.
 const SCREEN_STYLES = {
-  work: "/telas/operacao/operacao.css?v=202612020001",
-  import: "/telas/importar-romaneio/importar-romaneio.css?v=202612020001",
-  settings: "/telas/configuracoes/configuracoes.css?v=202612020001",
-  dalas: "/telas/dalas/dalas.css?v=202612020001",
-  dala: "/telas/dalas/dalas.css?v=202612020001",
-  "dala-edit": "/telas/dalas/dalas.css?v=202612020001",
-  company: "/telas/empresa/empresa.css?v=202612020001",
+  work: "/telas/operacao/operacao.css?v=202612020002",
+  import: "/telas/importar-romaneio/importar-romaneio.css?v=202612020002",
+  settings: "/telas/configuracoes/configuracoes.css?v=202612020002",
+  dalas: "/telas/dalas/dalas.css?v=202612020002",
+  dala: "/telas/dalas/dalas.css?v=202612020002",
+  "dala-edit": "/telas/dalas/dalas.css?v=202612020002",
+  company: "/telas/empresa/empresa.css?v=202612020002",
 };
 
 async function ensureScreenStyles(page) {
@@ -595,12 +607,18 @@ function installScannerHidReceiver() {
       // Estado da esteira no momento da captura: a espera pela passagem pode
       // durar segundos e o estado mudar no meio.
       const esteiraParadaNaCaptura = store.state.operationalState === "PAUSADO" || Boolean(store.state.stopReason);
+      // Modo leitor (PDV): a captura aceita (operação ativa na hora da leitura) é
+      // uma saca. Ela vai para a carga da captura mesmo que a aba fique oculta, a
+      // tela mude ou a carga troque antes do processamento: o servidor decide pela
+      // hora da captura. Os outros modos continuam descartando como antes.
+      const leitorConta = store.state.scannerLinkMode === "leitor";
+      if (leitorConta) leitorEmProcessamento.quantidade++;
       queue = queue.then(async () => {
-        if (Number(store.state.loadingId) !== loadingId) {
+        if (!leitorConta && Number(store.state.loadingId) !== loadingId) {
           logFrontend.aviso("leitor.hid.troca-carga", new Error(`A carga mudou após a captura. Leitura da carga ${loadingId} não enviada.`));
           return;
         }
-        if (!operationActive()) return;
+        if (!leitorConta && !operationActive()) return;
         const isCurrentLoading = () => currentPage === "work" && Number(store.state.loadingId) === loadingId;
         const noRead = isScannerNoReadMarker(barcode);
         const updateScanner = (result, value, error = false) => {
@@ -620,7 +638,7 @@ function installScannerHidReceiver() {
         );
 
         try {
-          const reading = await store.registerScannerReading(barcode, capturedAtEpochMs);
+          const reading = await store.registerScannerReading(barcode, capturedAtEpochMs, loadingId);
           if (!reading || !isCurrentLoading()) return;
           // Modo leitor: sem resposta do servidor, a leitura ficou guardada neste
           // PC (fila offline) e é enviada sozinha, com o mesmo identificador.
@@ -680,12 +698,27 @@ function installScannerHidReceiver() {
             return;
           }
           logFrontend.aviso(noRead ? "leitor.hid.sem-leitura" : "leitor.hid.registro", error);
+          // Modo leitor: a saca passou e o servidor não a registrou (recusa da
+          // leitura, fila offline cheia): fica em "Leituras sem passagem". O 409
+          // do modo leitor é reenvio de uma leitura já registrada, não registra de novo.
+          if (leitorConta && Number(error?.status) !== 409) {
+            registrarSemPassagem(loadingId, barcode, capturedAtEpochMs, esteiraParadaNaCaptura ? "ESTEIRA_PARADA" : "DESCARTADA_TELA", noRead);
+          }
           if (!noRead && isCurrentLoading()) {
             notificar(error.message || "Não foi possível associar a leitura ao saco detectado.", "erro");
           }
         }
       }).catch((error) => {
         logFrontend.erro("leitor.hid.processamento", error);
+      }).finally(() => {
+        if (!leitorConta) return;
+        leitorEmProcessamento.quantidade = Math.max(0, leitorEmProcessamento.quantidade - 1);
+        // Sessão vencida durante o processamento: agora as leituras já estão na fila.
+        if (leitorEmProcessamento.quantidade === 0 && leitorEmProcessamento.aoTerminar) {
+          const aoTerminar = leitorEmProcessamento.aoTerminar;
+          leitorEmProcessamento.aoTerminar = null;
+          aoTerminar();
+        }
       });
       return queue;
     },

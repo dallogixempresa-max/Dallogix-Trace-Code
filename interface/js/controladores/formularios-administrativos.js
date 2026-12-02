@@ -1,4 +1,4 @@
-import { setFormFeedback } from "../componentes/form-feedback.js?v=202612020001";
+import { setFormFeedback } from "../componentes/form-feedback.js?v=202612020002";
 
 function registrarFormulario({
   form,

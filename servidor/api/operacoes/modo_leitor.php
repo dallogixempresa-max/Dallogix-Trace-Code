@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 require_once __DIR__ . "/vinculo_leitor.php";
 require_once __DIR__ . "/../../src/Aplicacao/ServicoPausasCarregamento.php";
+require_once __DIR__ . "/../../src/Aplicacao/ServicoComandoClp.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioComandosClp.php";
 
 /*
  * Modo "leitor" (PDV de mercado, TRACE_SCANNER_LINK_MODE=leitor): cada resultado
@@ -165,4 +167,42 @@ function trace_reader_register_stopped_capture(
         return ["id" => $existingId, "duplicate" => true];
     }
     return ["id" => (int) $pdo->lastInsertId(), "duplicate" => false];
+}
+
+/**
+ * Saca excedente no modo leitor com a carga já PAUSADO (parada da meta ou de
+ * outra divergência pedida, esteira ainda andando). A meta só pede a parada
+ * com a carga em CARREGANDO/FINALIZANDO; se o PAUSAR anterior falhou (ERRO na
+ * escrita Modbus, prazo expirado) nada mais pararia a esteira. Aqui a saca
+ * excedente pede a parada por excesso, que reaproveita a pausa ainda pendente
+ * ou envia um PAUSAR novo. Com a parada já confirmada pelo CLP (último PAUSAR
+ * APLICADO, sem outro pendente) não reenvia nada: a esteira já está parada.
+ *
+ * @param array{state:string} $loading
+ * @param array{id:int|string|null, company_id:int|string|null} $user
+ * @return ?array{command_request_id:?int,physical_stop_request_status:string,operator_alert:string,stop_reason:?string}
+ */
+function trace_reader_excess_stop(PDO $pdo, array $user, int $loadingId, array $loading): ?array
+{
+    if (($loading["state"] ?? "") !== "PAUSADO") {
+        // CARREGANDO/FINALIZANDO: a avaliação da meta já pediu a parada.
+        return null;
+    }
+    $commands = new \App\Persistencia\RepositorioComandosClp($pdo);
+    if ($commands->comandoPendente($loadingId, "PAUSAR_CARREGAMENTO") === false) {
+        $lastPause = $commands->ultimaSolicitacaoComando($loadingId, "PAUSAR_CARREGAMENTO");
+        if ($lastPause && ($lastPause["status"] ?? "") === "APLICADO") {
+            return null;
+        }
+    }
+    try {
+        return (new \App\Aplicacao\ServicoComandoClp($pdo))->solicitarParadaPorExcesso($user, $loadingId);
+    } catch (\App\Aplicacao\ExcecaoComandoClp $exception) {
+        if ($exception->httpStatus >= 500) {
+            throw $exception;
+        }
+        // Estado mudou (ex.: emergência): a saca segue registrada como excesso.
+        error_log("Parada por excesso (modo leitor) não solicitada no carregamento {$loadingId}: " . $exception->getMessage());
+        return null;
+    }
 }

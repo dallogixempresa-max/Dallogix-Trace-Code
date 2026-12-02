@@ -1,11 +1,13 @@
-import { agora } from "../funcoes/relogio.js?v=202612020001";
-import { ClienteApi } from "../api/ClienteApi.js?v=202612020001";
-import { logFrontend } from "../utilitarios/LogFrontend.js?v=202612020001";
+import { agora } from "../funcoes/relogio.js?v=202612020002";
+import { ClienteApi } from "../api/ClienteApi.js?v=202612020002";
+import { logFrontend } from "../utilitarios/LogFrontend.js?v=202612020002";
 
 export const MAX_OFFLINE_OPERATIONS_PER_OWNER = 20;
 // Modo leitor: cada leitura é uma saca; uma queda de rede longa pode juntar
 // centenas. O limite das leituras é maior que o das demais operações.
 export const MAX_OFFLINE_READINGS_PER_OWNER = 5000;
+// Respostas 5xx seguidas de uma mesma leitura antes de deixar as seguintes passarem.
+export const LIMITE_FALHAS_SERVIDOR_LEITURA = 3;
 
 function limiteDaOperacao(url) {
   return String(url || "").startsWith("/api/leituras.php")
@@ -44,6 +46,7 @@ export class OfflineOperationBuffer {
     this.ownerIndexName = "by_owner";
     this.memory = [];
     this.flushing = false;
+    this.flushAgain = false;
     this.owner = null;
     // Só precisamos de um identificador quando o navegador realmente oferece
     // IndexedDB; assim a fila em memória continua funcionando em ambientes
@@ -344,52 +347,93 @@ export class OfflineOperationBuffer {
   }
 
   async flush(currentHeaders = {}) {
-    if (this.flushing || typeof fetch !== "function") return { sent: 0, pending: (await this.all()).length };
+    if (this.flushing || typeof fetch !== "function") {
+      // Operação guardada durante um envio: o envio em andamento relê a fila.
+      if (this.flushing) this.flushAgain = true;
+      return { sent: 0, pending: (await this.all()).length };
+    }
     this.flushing = true;
     let sent = 0;
     let leaseAcquired = false;
+    let interrompido = false;
     try {
       leaseAcquired = await this.acquireLease();
       if (!leaseAcquired) return { sent: 0, pending: (await this.all()).length };
       const owner = this.owner;
-      for (const operation of await this.all()) {
-        if (!owner || this.owner !== owner) break;
-        if (!(await this.renewLease())) break;
-        try {
-          const headers = { ...operation.headers, ...currentHeaders,
-            "X-Trace-Offline-Id": String(operation.eventId || operation.id) };
-          const response = await this.api.fetch(operation.url, {
-            method: operation.method,
-            headers,
-            body: operation.body || undefined,
-            credentials: "same-origin",
-          });
-          if (response.ok) {
-            await this.remove(operation.id);
-            sent += 1;
-          } else if (response.status >= 400 && response.status < 500 && ![401, 408, 419, 429].includes(response.status)) {
-            // 401/419 (sessão ou CSRF vencidos) não são recusa da operação: ela
-            // continua pendente e vai quando a sessão for renovada.
-            await this.update(operation.id, {
-              status: "ERRO",
-              attempts: Number(operation.attempts || 0) + 1,
-              lastError: `HTTP ${response.status}`,
-              failedAt: agora().toISOString(),
+      // Relê a fila até esvaziar: leituras do leitor guardadas durante o envio
+      // vão no mesmo envio, em ordem, sem esperar o próximo ciclo. Cada operação
+      // é tentada uma vez por envio (as recusadas e as puladas não se repetem).
+      const tratadas = new Set();
+      do {
+        this.flushAgain = false;
+        const lote = (await this.all()).filter((operation) => !tratadas.has(operation.id));
+        if (!lote.length) break;
+        for (const operation of lote) {
+          tratadas.add(operation.id);
+          if (!owner || this.owner !== owner) { interrompido = true; break; }
+          if (!(await this.renewLease())) { interrompido = true; break; }
+          try {
+            const headers = { ...operation.headers, ...currentHeaders,
+              "X-Trace-Offline-Id": String(operation.eventId || operation.id) };
+            const response = await this.api.fetch(operation.url, {
+              method: operation.method,
+              headers,
+              body: operation.body || undefined,
+              credentials: "same-origin",
             });
-            // Uma operação inválida não pode impedir as seguintes. Ela fica
-            // visível na fila para correção ou reenvio explícito.
-            continue;
-          } else {
+            if (response.ok) {
+              await this.remove(operation.id);
+              sent += 1;
+            } else if (response.status >= 400 && response.status < 500 && ![401, 408, 419, 429].includes(response.status)) {
+              // 401/419 (sessão ou CSRF vencidos) não são recusa da operação: ela
+              // continua pendente e vai quando a sessão for renovada.
+              await this.update(operation.id, {
+                status: "ERRO",
+                attempts: Number(operation.attempts || 0) + 1,
+                lastError: `HTTP ${response.status}`,
+                failedAt: agora().toISOString(),
+              });
+              // Uma operação inválida não pode impedir as seguintes. Ela fica
+              // visível na fila para correção ou reenvio explícito.
+              continue;
+            } else if (response.status >= 500 && String(operation.url || "").startsWith("/api/leituras.php")) {
+              // Leitura do leitor com erro do servidor: depois de
+              // LIMITE_FALHAS_SERVIDOR_LEITURA respostas 5xx seguidas ela continua
+              // pendente, mas deixa as seguintes passarem. Uma única leitura com
+              // falha não pode parar a contagem (e a parada da meta) de toda a
+              // carga; o servidor decide cada saca pela hora da captura.
+              const falhas = Number(operation.falhasServidor || 0) + 1;
+              await this.update(operation.id, { falhasServidor: falhas, lastError: `HTTP ${response.status}` });
+              if (falhas >= LIMITE_FALHAS_SERVIDOR_LEITURA) {
+                this.logger.aviso(
+                  "fila-offline.leitura-com-falha",
+                  new Error(`Leitura ${operation.eventId || operation.id} recebeu HTTP ${response.status} ${falhas} vezes; as seguintes seguem na frente.`),
+                  { acao: "tentar-depois" },
+                );
+                continue;
+              }
+              interrompido = true;
+              break;
+            } else {
+              interrompido = true;
+              break;
+            }
+          } catch (error) {
+            this.logger.aviso("fila-offline.envio", error, { acao: "tentar-novamente" });
+            interrompido = true;
             break;
           }
-        } catch (error) {
-          this.logger.aviso("fila-offline.envio", error, { acao: "tentar-novamente" });
-          break;
         }
-      }
+      } while (!interrompido);
     } finally {
       if (leaseAcquired) await this.releaseLease();
       this.flushing = false;
+    }
+    // Guardada entre a última releitura e o fim deste envio.
+    if (this.flushAgain && leaseAcquired && !interrompido) {
+      this.flushAgain = false;
+      const restante = await this.flush(currentHeaders);
+      return { sent: sent + restante.sent, pending: restante.pending };
     }
     return { sent, pending: (await this.all()).length };
   }

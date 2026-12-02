@@ -119,8 +119,17 @@ $sensor = (string) file_get_contents("$raiz/sensor_eventos.php");
 $relatorio = (string) file_get_contents(__DIR__ . '/../servidor/api/relatorios/relatorio_auditoria.php');
 $keyence = (string) file_get_contents(__DIR__ . '/../servidor/api/keyence_worker.php');
 confere(str_contains($leitura, '$readerCountsMode = trace_scanner_link_mode() === "leitor"'), 'A leitura reconhece o modo leitor.');
-confere(preg_match('/if \(\$readerCountsMode && trace_reader_capture_while_stopped\(.*?trace_reader_register_stopped_capture\(.*?"sem_passagem" => true/s', $leitura) === 1,
+confere(preg_match('/if \(\$readerCountsMode && \(\$readerOutsideOperation\s*\|\| trace_reader_capture_while_stopped\(.*?trace_reader_register_stopped_capture\(.*?"sem_passagem" => true/s', $leitura) === 1,
     'Captura com a esteira parada vai para leituras sem passagem com o identificador da leitura.');
+// Emergência (ou carga fora da operação): no modo leitor o resultado fica em
+// leituras sem passagem em vez de 423/409 sem registro; os outros modos não mudam.
+$parada = (int) strpos($leitura, '$readerOutsideOperation = $readerCountsMode');
+confere($parada > 0 && $parada < (int) strpos($leitura, 'if ($loading["state"] === "EMERGENCIA") {')
+    && $parada < (int) strpos($leitura, 'Leitura ignorada: a esteira está em')
+    && str_contains($leitura, '&& !in_array($loading["state"], ["CARREGANDO", "FINALIZANDO", "PAUSADO", "FINALIZADO"], true);'),
+    'Modo leitor: captura com a carga em emergência é registrada como esteira parada antes do 423.');
+confere(str_contains($leitura, "Contagem bloqueada: a máquina está em emergência.") && str_contains($leitura, "423,"),
+    'Os outros modos continuam recusando a leitura na emergência (423).');
 confere(!str_contains($leitura, 'A esteira está parada; só é aceita a leitura que corresponde a uma passagem já detectada pelo sensor."],
             409,
         );

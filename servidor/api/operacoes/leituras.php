@@ -152,24 +152,6 @@ if ($offlineEventId !== "") {
         ], 200);
     }
 }
-if ($loading["state"] === "EMERGENCIA") {
-    $pdo->rollBack();
-    responder_json(
-        [
-            "error" =>
-            "Contagem bloqueada: a máquina está em emergência. Libere a máquina antes de registrar leituras.",
-        ],
-        423,
-    );
-}
-if (!in_array($loading["state"], ["CARREGANDO", "FINALIZANDO", "PAUSADO", "FINALIZADO"], true)) {
-    $pdo->rollBack();
-    responder_json(
-        ["error" => "Leitura ignorada: a esteira está em {$loading["state"]}."],
-        409,
-    );
-}
-
 // Modo "leitor" (PDV de mercado): cada resultado do leitor é uma saca. O código
 // soma 1 com o produto; o ERROR soma 1 como SEM_LEITURA (foto e ocorrência). A
 // passagem é criada aqui, no horário da captura; o pulso M2052 do CLP fica só
@@ -179,9 +161,13 @@ if (!in_array($loading["state"], ["CARREGANDO", "FINALIZANDO", "PAUSADO", "FINAL
 // parada ainda não confirmada (meta ou produto incorreto, esteira andando) a
 // saca passou e é registrada (depois da meta vira excesso). Só a captura dentro
 // de uma pausa já confirmada, ou depois do fim da carga, vai para "Leituras sem
-// passagem" (ESTEIRA_PARADA), sem contar. Nada some.
+// passagem" (ESTEIRA_PARADA), sem contar. Carga em emergência (ou fora da
+// operação) também: o resultado fica registrado em vez de ser recusado. Nada some.
 $readerCountsMode = trace_scanner_link_mode() === "leitor" && ($barcode !== "" || $noRead);
-if ($readerCountsMode && trace_reader_capture_while_stopped($pdo, (int) $loadingId, $loading, $scannerObservedAtMs)) {
+$readerOutsideOperation = $readerCountsMode
+    && !in_array($loading["state"], ["CARREGANDO", "FINALIZANDO", "PAUSADO", "FINALIZADO"], true);
+if ($readerCountsMode && ($readerOutsideOperation
+    || trace_reader_capture_while_stopped($pdo, (int) $loadingId, $loading, $scannerObservedAtMs))) {
     $stoppedCapture = trace_reader_register_stopped_capture(
         $pdo,
         (int) $usuarioAtor["company_id"],
@@ -209,6 +195,24 @@ if ($readerCountsMode && trace_reader_capture_while_stopped($pdo, (int) $loading
         ],
     ], $stoppedCapture["duplicate"] ? 200 : 201);
 }
+if ($loading["state"] === "EMERGENCIA") {
+    $pdo->rollBack();
+    responder_json(
+        [
+            "error" =>
+            "Contagem bloqueada: a máquina está em emergência. Libere a máquina antes de registrar leituras.",
+        ],
+        423,
+    );
+}
+if (!in_array($loading["state"], ["CARREGANDO", "FINALIZANDO", "PAUSADO", "FINALIZADO"], true)) {
+    $pdo->rollBack();
+    responder_json(
+        ["error" => "Leitura ignorada: a esteira está em {$loading["state"]}."],
+        409,
+    );
+}
+
 if ($readerCountsMode) {
     $readerEventUuid = trace_uuid_v4();
     $readerEventAtMs = $scannerObservedAtMs;
@@ -814,6 +818,15 @@ if ($sensorEventId && $errorUpgrade === null && $wrongProductStop === null
 // meta já foi pedida, mas a esteira ainda não tinha parado). Fica registrada
 // como excesso, fora da meta, e o operador é avisado para retirá-la.
 $readerExcess = $readerCountsMode && $physicalExcess;
+// Com a carga já PAUSADO a meta não pede parada de novo: se o PAUSAR anterior
+// falhou, a saca excedente pede a parada por excesso (reaproveita a pausa
+// pendente ou envia outra), para a esteira não seguir enchendo o caminhão.
+if ($readerExcess && $wrongProductStop === null && ($goalCheck["target_stop"] ?? null) === null) {
+    $readerExcessStop = trace_reader_excess_stop($pdo, $usuarioAtor, (int) $loadingId, $loading);
+    if ($readerExcessStop !== null) {
+        $stopDetails = $readerExcessStop;
+    }
+}
 $pdo->commit();
 // Parada pedida agora (meta ou produto incorreto): o Node-RED busca o comando na
 // hora, em vez de esperar a próxima consulta (até 2 s, uma saca na esteira).
