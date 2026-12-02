@@ -240,13 +240,23 @@ function trace_wake_plc_gateway(): bool
     if ($url === "" || preg_match('#^https?://[^\s]+$#', $url) !== 1) {
         return false;
     }
-    $context = stream_context_create([
-        "http" => [
-            "method" => "POST",
-            "timeout" => 0.3,
-            "ignore_errors" => true,
-            "header" => "Content-Length: 0\r\n",
-        ],
+    // allow_url_fopen fica desligado no PHP do Trace: a chamada usa cURL.
+    if (!function_exists("curl_init")) {
+        return false;
+    }
+    $curl = curl_init($url);
+    if ($curl === false) {
+        return false;
+    }
+    curl_setopt_array($curl, [
+        CURLOPT_POST => true,
+        CURLOPT_POSTFIELDS => "",
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CONNECTTIMEOUT_MS => 300,
+        CURLOPT_TIMEOUT_MS => 500,
+        CURLOPT_NOSIGNAL => true,
     ]);
-    return @file_get_contents($url, false, $context) !== false;
+    $ok = curl_exec($curl) !== false && (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE) < 400;
+    curl_close($curl);
+    return $ok;
 }
