@@ -182,7 +182,7 @@ janela de aceitação        = de (chegada prevista − 250 ms) até (chegada pr
 | **Velocidade da esteira** | **0,7 m/s** | `TRACE_BELT_SPEED_M_S` (0,05–5 m/s) |
 | Tolerância antes da chegada | 250 ms | `TRACE_SCANNER_EARLY_TOLERANCE_MS` (0–2.000 ms) |
 | Folga depois da chegada | 1.500 ms | `TRACE_SCANNER_NO_READ_TIMEOUT_MS` |
-| Regra de ligação do código à passagem | pela ordem, sem tempo (`sequencial`) | `TRACE_SCANNER_LINK_MODE` (`sequencial` ou `janela`) |
+| Regra de ligação do código à passagem | pela ordem, sem tempo (`sequencial`) | `TRACE_SCANNER_LINK_MODE` (`sequencial`, `janela` ou `leitura_antes_do_pulso`) |
 
 Regras:
 
@@ -335,3 +335,37 @@ dia** (PR #99, "restaura vínculo HID da v1.0.263"), sem o motivo registrado.
 Ela **não foi reintroduzida**. Antes de voltar com ela, é preciso saber o que
 falhou naquela vez e garantir os três requisitos acima — em especial o modo
 contador no CLP.
+
+## Modo "leitura antes do pulso" (`TRACE_SCANNER_LINK_MODE=leitura_antes_do_pulso`)
+
+Para o CLP que, como na bancada de homologação desde 02/12/2026, dá o pulso do
+**M2052 (~100–400 ms) só depois que a saca saiu da área de leitura**, quando o
+leitor já respondeu com o código ou `ERROR`. O sensor da bancada conta no fim
+da saca; o pulso vem ~0,4 s depois. A ordem é sempre **resultado primeiro,
+pulso depois**; o atraso é ajustado no CLP, não no Trace.
+
+Regras desse modo (o padrão continua `sequencial`; nada muda sem a chave):
+
+- Cada pulso M2052 conta uma saca e recebe o resultado (código ou `ERROR`)
+  **mais antigo ainda pendente que foi capturado antes do início do pulso**.
+- Passagem com pulso **anterior** à captura nunca recebe aquele resultado: é de
+  uma saca que saiu sem resultado e o prazo de segurança a fecha como
+  `SEM_LEITURA`, com pedido de foto como hoje.
+- Sem distância, velocidade, janela nem calibração do disparo. O tempo de
+  leitura do Keyence (`código,0420`) continua aceito e não muda o vínculo.
+- Enquanto o pulso não chega, a tela espera; nesse modo o servidor informa
+  `association_wait_ms` = prazo de segurança + 3 s (em vez de 3 s), para cobrir
+  a saca inteira passando. Se o pulso não vier nesse tempo, a leitura entra em
+  "Leituras sem passagem".
+- Duas leituras antes de um pulso (sacas coladas) são ligadas na ordem: o 1º
+  pulso fica com a 1ª leitura, o 2º com a 2ª.
+- Um pulso que chega depois do prazo de segurança, contado da captura, não
+  recebe mais aquele resultado.
+- `ERROR` continua sendo falha de leitura, não produto.
+- Parada na meta: como o pulso só vem depois da leitura, a última saca já passou
+  pelo leitor; use `TRACE_GOAL_STOP_DELAY_MS=0` nesse modo para parar na hora.
+
+Limitação conhecida: se o resultado de uma saca se perder e o pulso dela chegar
+depois da captura da saca seguinte, o código da seguinte vai para o pulso da
+anterior (desloca uma saca), como no modo sequencial. A contagem por produto não
+muda, porque cada código continua registrado.

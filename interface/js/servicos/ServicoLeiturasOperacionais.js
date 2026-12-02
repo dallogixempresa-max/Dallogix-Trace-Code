@@ -74,7 +74,8 @@ export class ServicoLeiturasOperacionais {
     // outra tenta por no máximo 200 ms e libera a fila, sem atrasar as
     // leituras seguintes. O servidor associa pelo horário da captura.
     const startedAt = Date.now();
-    const associationDeadline = Math.max(startedAt + 200, Math.min(receivedAt, startedAt) + 3000);
+    let associationDeadline = Math.max(startedAt + 200, Math.min(receivedAt, startedAt) + 3000);
+    let associationWaitApplied = false;
     let transientRetryCount = 0;
     while (Number(this.state.loadingId) === loadingId) {
       const response = await this.api.fetch("/api/leituras.php", {
@@ -93,6 +94,13 @@ export class ServicoLeiturasOperacionais {
       if (response.status === 409) {
         const body = await response.clone().json().catch(() => ({}));
         const waitingForPassage = body.error === "Leitura aguardando o evento de passagem do sensor M2052.";
+        // No modo "leitura antes do pulso" o M2052 só chega depois que a saca
+        // sai da área de leitura; o servidor informa quanto esperar.
+        const serverWaitMs = Number(body.association_wait_ms);
+        if (waitingForPassage && !associationWaitApplied && Number.isFinite(serverWaitMs) && serverWaitMs > 3000) {
+          associationWaitApplied = true;
+          associationDeadline = Math.max(associationDeadline, Math.min(receivedAt, startedAt) + Math.min(serverWaitMs, 15000));
+        }
         if (waitingForPassage && Date.now() < associationDeadline) {
           await new Promise((resolve) => setTimeout(resolve, 100));
           continue;

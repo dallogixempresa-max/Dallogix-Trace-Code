@@ -1,0 +1,151 @@
+<?php
+declare(strict_types=1);
+
+// Modo leitura_antes_do_pulso: o CLP dá o pulso do M2052 só depois que a saca
+// sai da área de leitura. O resultado (código ou ERROR) chega ANTES do pulso.
+require __DIR__ . '/../servidor/api/operacoes/vinculo_leitor.php';
+date_default_timezone_set('America/Sao_Paulo');
+putenv('TRACE_SENSOR_TO_READER_DISTANCE_M=0.125');
+putenv('TRACE_SCANNER_NO_READ_TIMEOUT_MS=1500');
+
+function banco(): PDO
+{
+    $db = class_exists(PDO\Sqlite::class) ? new PDO\Sqlite('sqlite::memory:') : new PDO('sqlite::memory:');
+    $fn = method_exists($db, 'createFunction') ? 'createFunction' : 'sqliteCreateFunction';
+    $db->$fn('UNIX_TIMESTAMP', static fn(string $date): float => (float) (new DateTimeImmutable($date, new DateTimeZone('UTC')))->format('U.u'));
+    $db->$fn('FROM_UNIXTIME', static fn(float $seconds): string => (new DateTimeImmutable('@' . sprintf('%.3F', $seconds)))->format('Y-m-d H:i:s.v'));
+    $db->exec('CREATE TABLE eventos_sensor (id INTEGER, carregamento_id INTEGER, equipment_id INTEGER, device_detected_at TEXT, detected_at TEXT, modbus_passage_from_epoch_ms INTEGER)');
+    $db->exec('CREATE TABLE leituras (sensor_event_id INTEGER UNIQUE, result TEXT)');
+    $db->exec('CREATE TABLE vinculos_disparo_leitor (id INTEGER PRIMARY KEY AUTOINCREMENT, carregamento_id INTEGER, sensor_event_id INTEGER UNIQUE, offset_ms INTEGER)');
+    return $db;
+}
+
+/** Pulso M2052 que começa em $pulsoMs; o gateway detecta 20 ms depois e o servidor recebe 30 ms depois. */
+function pulso(PDO $db, int $id, int $pulsoMs): void
+{
+    $detectado = $pulsoMs + 20;
+    $servidor = (new DateTimeImmutable('@' . sprintf('%.3F', ($detectado + 30) / 1000)))->format('Y-m-d H:i:s.v');
+    $db->prepare('INSERT INTO eventos_sensor VALUES (?, 1, 1, ?, ?, ?)')->execute([
+        $id,
+        trace_epoch_ms_to_sql_datetime($detectado),
+        $servidor,
+        $pulsoMs,
+    ]);
+}
+
+/** O resultado ligado à passagem é gravado (como leituras.php faz). */
+function registra(PDO $db, int $passagem, string $resultado = 'VALIDO'): void
+{
+    $db->prepare('INSERT INTO leituras VALUES (?, ?)')->execute([$passagem, $resultado]);
+}
+
+/** Tenta ligar o resultado capturado em $capturaMs; liga e grava quando acha a passagem. */
+function liga(PDO $db, int $capturaMs, bool $erro = false, ?int $tempoLeituraMs = null): ?int
+{
+    $match = trace_scanner_event_match($db, 1, 1, $capturaMs, false, $erro, $tempoLeituraMs);
+    if ($match['ambiguous'] || $match['link_rule'] !== 'LEITURA_ANTES_DO_PULSO') {
+        throw new RuntimeException('O modo leitura_antes_do_pulso nunca recusa como ambígua.');
+    }
+    $id = $match['best']['sensor_event_id'] ?? null;
+    if ($id !== null) {
+        registra($db, $id, $erro ? 'ERRO' : 'VALIDO');
+    }
+    return $id;
+}
+
+$verificacoes = 0;
+function confere(bool $ok, string $mensagem): void
+{
+    global $verificacoes;
+    if (!$ok) {
+        throw new RuntimeException($mensagem);
+    }
+    $verificacoes++;
+}
+
+$base = 1795116546000;
+
+// Configuração: aceita hífen e maiúsculas; sem a chave continua a fila sequencial.
+putenv('TRACE_SCANNER_LINK_MODE');
+confere(trace_scanner_link_mode() === 'sequencial', 'Sem configuração o padrão continua sequencial.');
+confere(trace_scanner_association_wait_ms() === 3000, 'Fora do modo novo a tela continua esperando 3 s.');
+putenv('TRACE_SCANNER_LINK_MODE=Leitura-Antes-Do-Pulso');
+confere(trace_scanner_link_mode() === 'leitura_antes_do_pulso', 'O modo novo aceita hífen e maiúsculas.');
+confere(trace_scanner_association_wait_ms() > 3000, 'No modo novo a tela espera mais que 3 s pelo pulso.');
+
+// 1) Ordem normal: o código chega antes do pulso da própria saca.
+$db = banco();
+confere(liga($db, $base) === null, 'Antes do pulso o resultado espera (a tela tenta de novo).');
+pulso($db, 1, $base + 800);
+confere(liga($db, $base) === 1, 'Quando o pulso chega, o código vai para a passagem com pulso depois da captura.');
+
+// 2) Pulso anterior à captura nunca recebe o resultado (saca que saiu sem resultado).
+$db = banco();
+pulso($db, 1, $base - 300);
+confere(liga($db, $base) === null, 'Pulso anterior à captura não recebe o código da saca seguinte.');
+pulso($db, 2, $base + 700);
+confere(liga($db, $base) === 2, 'O código vai para o pulso da própria saca, não para a anterior em aberto.');
+
+// 3) ERROR: falha de leitura também é ligada ao pulso seguinte e conta como resultado.
+$db = banco();
+pulso($db, 1, $base + 600);
+confere(liga($db, $base, true) === 1, 'O ERROR é ligado ao pulso da própria saca.');
+pulso($db, 2, $base + 1600);
+confere(liga($db, $base + 1000) === 2, 'Depois de um ERROR a saca seguinte recebe o próprio código.');
+
+// 4) Duas leituras antes de um pulso (sacas coladas): cada pulso vai para a
+//    leitura mais antiga ainda pendente, na ordem.
+$db = banco();
+pulso($db, 1, $base + 900);
+pulso($db, 2, $base + 1500);
+confere(liga($db, $base) === 1, 'A 1ª leitura pendente fica com o 1º pulso.');
+confere(liga($db, $base + 400) === 2, 'A 2ª leitura pendente fica com o 2º pulso, mesmo capturada antes do 1º pulso.');
+
+// 5) Pulso sem leitura: fica sem resultado (o FINALIZE_EXPIRED o fecha como
+//    SEM_LEITURA) e não rouba o código da saca seguinte.
+$db = banco();
+pulso($db, 1, $base + 500);
+pulso($db, 2, $base + 1500);
+confere(liga($db, $base + 1000) === 2, 'A leitura da 2ª saca não vai para o pulso da 1ª, que não teve leitura.');
+$aberto = $db->query('SELECT COUNT(*) FROM eventos_sensor s WHERE NOT EXISTS (SELECT 1 FROM leituras l WHERE l.sensor_event_id = s.id)')->fetchColumn();
+confere((int) $aberto === 1, 'O pulso sem leitura continua em aberto para virar SEM_LEITURA.');
+
+// 6) Sacas de 30 cm e 60 cm a 0,7 m/s: o tempo da leitura ao pulso muda com o
+//    tamanho da saca (o pulso vem 0,4 s depois do fim da saca), sem janela.
+$db = banco();
+$velocidade = 0.7;
+$cursor = $base;
+$sacas = [1 => 0.30, 2 => 0.60, 3 => 0.30, 4 => 0.60, 5 => 0.60, 6 => 0.30];
+$capturas = [];
+foreach ($sacas as $saca => $comprimento) {
+    $passaMs = (int) round($comprimento / $velocidade * 1000);
+    $capturas[$saca] = $cursor + 150;
+    pulso($db, $saca, $cursor + $passaMs + 400);
+    $cursor += $passaMs + 140;
+}
+foreach ($capturas as $saca => $captura) {
+    confere(liga($db, $captura) === $saca, "Saca {$saca} ({$sacas[$saca]} m) recebe o próprio código.");
+}
+
+// 7) O tempo de leitura do Keyence ("código,0420") não muda o vínculo nesse modo.
+$db = banco();
+pulso($db, 1, $base + 900);
+confere(liga($db, $base, false, 420) === 1, 'O tempo de leitura anexado continua aceito e não exige calibração.');
+[$codigo, $tempo] = trace_split_scanner_read_time('7898250782479,0420');
+confere($codigo === '7898250782479' && $tempo === 420, 'O sufixo de tempo de leitura continua separado do código.');
+
+// 8) Pulso que chega depois do prazo de segurança não recebe aquele resultado.
+$db = banco();
+$prazo = trace_scanner_timing()['no_read_deadline_ms'] + 3000;
+pulso($db, 1, $base + $prazo + 500);
+confere(liga($db, $base) === null, 'Pulso além do prazo de segurança não recebe o resultado antigo.');
+
+// 9) O modo sequencial não mudou: lá o código vai para o pulso ANTERIOR.
+putenv('TRACE_SCANNER_LINK_MODE');
+$db = banco();
+pulso($db, 1, $base - 300);
+pulso($db, 2, $base + 700);
+$match = trace_scanner_event_match($db, 1, 1, $base);
+confere($match['link_rule'] === 'SEQUENCIAL' && ($match['best']['sensor_event_id'] ?? null) === 1, 'No modo sequencial o código continua indo para a passagem anterior em aberto.');
+
+echo "OK: vinculo-leitura-antes-do-pulso ({$verificacoes} verificações)" . PHP_EOL;

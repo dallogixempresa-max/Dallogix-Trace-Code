@@ -19,6 +19,16 @@ require_once __DIR__ . "/temporizacao_leitor.php";
  * - "janela": regra até a v1.0.284. Liga pela janela de horário e recusa como
  *   ambígua a leitura que cabe em duas passagens.
  *
+ * - "leitura_antes_do_pulso": para o CLP que dá o pulso do M2052 só DEPOIS que
+ *   a saca saiu da área de leitura (o leitor já respondeu com código ou ERROR).
+ *   O resultado fica esperando e vai para a passagem mais antiga ainda sem
+ *   resultado cujo pulso começou DEPOIS da captura. Passagem com pulso anterior
+ *   à captura nunca recebe esse resultado (é de uma saca que já saiu sem
+ *   resultado e o prazo de segurança a fecha como SEM_LEITURA). Não usa
+ *   distância, velocidade, janela nem calibração do disparo. O único limite é o
+ *   de segurança: um pulso que chega depois do prazo do FINALIZE_EXPIRED não
+ *   recebe mais aquele resultado.
+ *
  * Requisito da fila: um resultado do leitor por saca (código ou ERROR). Um
  * resultado que se perde, ou uma passagem a mais, desloca os códigos seguintes
  * de uma saca até a sequência ter uma pausa maior que o prazo de segurança;
@@ -27,7 +37,24 @@ require_once __DIR__ . "/temporizacao_leitor.php";
 function trace_scanner_link_mode(): string
 {
     $raw = strtolower(trim((string) (getenv("TRACE_SCANNER_LINK_MODE") ?: "")));
-    return $raw === "janela" ? "janela" : "sequencial";
+    $raw = str_replace("-", "_", $raw);
+    if ($raw === "janela") {
+        return "janela";
+    }
+    return $raw === "leitura_antes_do_pulso" ? "leitura_antes_do_pulso" : "sequencial";
+}
+
+/**
+ * Quanto a tela espera, contado da captura, pela passagem do resultado.
+ * No modo leitura_antes_do_pulso o pulso vem depois da saca sair da área de
+ * leitura, então a espera precisa cobrir a saca inteira passando.
+ */
+function trace_scanner_association_wait_ms(): int
+{
+    if (trace_scanner_link_mode() !== "leitura_antes_do_pulso") {
+        return 3000;
+    }
+    return trace_scanner_timing()["no_read_deadline_ms"] + 3000;
 }
 
 /**
@@ -56,6 +83,17 @@ function trace_scanner_event_match(
         );
         $match["link_rule"] = "JANELA";
         return $match;
+    }
+    if (trace_scanner_link_mode() === "leitura_antes_do_pulso") {
+        $queue = trace_pulse_after_read_open_passages($pdo, $loadingId, $equipmentId, $scanObservedAtMs, $forUpdate);
+        return [
+            "candidates" => $queue,
+            // Sem pulso depois da captura: a saca ainda não saiu da área de
+            // leitura; a tela espera o pulso chegar.
+            "best" => $queue[0] ?? null,
+            "ambiguous" => false,
+            "link_rule" => "LEITURA_ANTES_DO_PULSO",
+        ];
     }
 
     $queue = trace_sequential_open_passages($pdo, $loadingId, $equipmentId, $scanObservedAtMs, $forUpdate);
@@ -275,6 +313,80 @@ function trace_sequential_open_passages(
         $open,
         static fn (array $left, array $right): int => [$left["detected_at_epoch_ms"], $left["sensor_event_id"]]
             <=> [$right["detected_at_epoch_ms"], $right["sensor_event_id"]],
+    );
+    return $open;
+}
+
+/**
+ * Modo leitura_antes_do_pulso: passagens do carregamento ainda sem resultado
+ * cujo pulso M2052 começou DEPOIS da captura, do pulso mais antigo para o mais
+ * novo. O teto é o prazo de segurança do FINALIZE_EXPIRED (contado da captura):
+ * um pulso que chega depois dele já não pode receber este resultado.
+ *
+ * @return list<array{sensor_event_id:int,detected_at_epoch_ms:int,pulse_start_epoch_ms:int}>
+ */
+function trace_pulse_after_read_open_passages(
+    PDO $pdo,
+    int $loadingId,
+    int $equipmentId,
+    int $scanObservedAtMs,
+    bool $forUpdate = false,
+): array {
+    $lockSql = $forUpdate ? " FOR UPDATE" : "";
+    $limit = TRACE_SEQUENTIAL_QUEUE_LIMIT;
+    $deadlineMs = trace_scanner_timing()["no_read_deadline_ms"] + 3000;
+    // O início do pulso fica até TRACE_MODBUS_PASSAGE_WINDOW_MAX_MS antes da
+    // detecção: a busca começa nessa folga e a conferência exata vem abaixo.
+    $statement = $pdo->prepare(
+        "SELECT s.id, s.device_detected_at, s.modbus_passage_from_epoch_ms,
+                CAST(ROUND(UNIX_TIMESTAMP(s.detected_at) * 1000) AS UNSIGNED) AS server_detected_at_epoch_ms
+         FROM eventos_sensor s
+         WHERE s.carregamento_id = :loading_id
+           AND s.equipment_id = :equipment_id
+           AND (
+             (s.device_detected_at IS NOT NULL AND s.device_detected_at >= :device_scan_from)
+             OR (s.device_detected_at IS NULL AND s.detected_at >= FROM_UNIXTIME(:server_scan_ms / 1000.0))
+           )
+           AND NOT EXISTS (SELECT 1 FROM leituras l WHERE l.sensor_event_id = s.id)
+         ORDER BY s.id ASC
+         LIMIT {$limit}{$lockSql}",
+    );
+    $statement->execute([
+        "loading_id" => $loadingId,
+        "equipment_id" => $equipmentId,
+        "device_scan_from" => trace_epoch_ms_to_sql_datetime($scanObservedAtMs),
+        "server_scan_ms" => $scanObservedAtMs,
+    ]);
+
+    $open = [];
+    foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $detectedAtMs = $row["device_detected_at"] !== null
+            ? trace_sql_datetime_to_epoch_ms((string) $row["device_detected_at"])
+            : (int) $row["server_detected_at_epoch_ms"];
+        if ($detectedAtMs < 1) {
+            continue;
+        }
+        $fromMs = $row["device_detected_at"] !== null
+            ? trace_modbus_passage_from_ms($row["modbus_passage_from_epoch_ms"], $detectedAtMs)
+            : null;
+        $pulseStartMs = $fromMs ?? $detectedAtMs;
+        // Causa invertida: o pulso precisa começar depois da captura.
+        if ($pulseStartMs <= $scanObservedAtMs) {
+            continue;
+        }
+        if ($pulseStartMs > $scanObservedAtMs + $deadlineMs) {
+            continue;
+        }
+        $open[] = [
+            "sensor_event_id" => (int) $row["id"],
+            "detected_at_epoch_ms" => $detectedAtMs,
+            "pulse_start_epoch_ms" => $pulseStartMs,
+        ];
+    }
+    usort(
+        $open,
+        static fn (array $left, array $right): int => [$left["pulse_start_epoch_ms"], $left["sensor_event_id"]]
+            <=> [$right["pulse_start_epoch_ms"], $right["sensor_event_id"]],
     );
     return $open;
 }

@@ -195,7 +195,10 @@ if (!$sensorEventId && ($barcode !== "" || $noRead)) {
 if (($barcode !== "" || $noRead) && !$sensorEventId) {
     $pdo->rollBack();
     responder_json(
-        ["error" => "Leitura aguardando o evento de passagem do sensor M2052."],
+        [
+            "error" => "Leitura aguardando o evento de passagem do sensor M2052.",
+            "association_wait_ms" => trace_scanner_association_wait_ms(),
+        ],
         409,
     );
 }
