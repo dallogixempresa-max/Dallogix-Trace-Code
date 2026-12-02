@@ -86,7 +86,7 @@ Enquanto o Network Navigator estiver conectado ao SR-X, o leitor não pode usar 
 | `KEYENCE_IMAGE_ARCHIVE_MATCH_WINDOW_MS` | `1500` | Janela máxima entre o horário previsto de chegada à área do leitor e o horário do JPEG local. Correspondências próximas demais ficam pendentes. |
 | `TRACE_SENSOR_TO_READER_DISTANCE_M` | `0.125` | Valor inicial pela estimativa informada de 10 a 15 cm; confirmar fisicamente no configurador. |
 | `TRACE_SCANNER_NO_READ_TIMEOUT_MS` | `1500` | Espera adicional após o tempo estimado de transporte até o leitor. |
-| `KEYENCE_IMAGE_ARCHIVE_POLL_MS` | `2000` | Intervalo para procurar novas imagens na pasta local. |
+| `KEYENCE_IMAGE_ARCHIVE_POLL_MS` | `1000` | Intervalo para procurar novas imagens na pasta local. |
 | `KEYENCE_IMAGE_ARCHIVE_HOST_DIR` | `C:/Keyence/Falhas` | Origem no PC, montada em modo somente leitura. |
 | `KEYENCE_IMAGE_ARCHIVE_FALLBACK_HOST_DIR` | `C:/Windows X-Lite/Keyence/Falhas` | Pasta alternativa local do software Keyence, também montada somente para leitura. Uma foto encontrada em qualquer origem pode atender à solicitação da passagem. |
 | `KEYENCE_IMAGE_UNMATCHED_GRACE_MS` | `300000` | Tempo antes de avisar que há imagens mantidas na fila sem correspondência única. As imagens não são removidas por esse prazo. |
