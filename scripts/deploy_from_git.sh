@@ -126,8 +126,12 @@ deployment_started=1
 # do repositório são públicos para os containers; segredos ficam fora do Git
 # (.env, armazenamento/), e esses não são tocados aqui.
 (umask 022 && git checkout --detach "$target_commit")
-git ls-files -z | xargs -0 -r chmod a+rX --
-find . -path ./.git -prune -o -path ./armazenamento -prune -o -type d -print0 | xargs -0 -r chmod a+rx --
+# Sem "xargs -r" nem "--" (GNU): o teste roda também no macOS. "./" impede que
+# um nome de arquivo seja lido como opção do chmod.
+while IFS= read -r -d '' tracked_path; do
+  chmod a+rX "./$tracked_path"
+done < <(git ls-files -z)
+find . -path ./.git -prune -o -path ./armazenamento -prune -o -type d -exec chmod a+rx {} +
 release_version="${release_version:-$(git describe --tags --exact-match HEAD 2>/dev/null || true)}"
 if [[ ! "$release_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   release_version="$target_commit"
