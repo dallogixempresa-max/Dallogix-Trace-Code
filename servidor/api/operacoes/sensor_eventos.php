@@ -108,7 +108,7 @@ if ($action === "FINALIZE_EXPIRED") {
                     "sensor_event_id" => $sensorEventId,
                 ]);
                 $extraReadingId = (int) $pdo->lastInsertId();
-                // Só auditoria local: não entra na fila de sincronização.
+                // Auditoria local; o Central recebe o evento da fila logo abaixo.
                 $pdo->prepare(
                     "INSERT INTO logs_auditoria (event_uuid, company_id, user_id, action, entity_type, entity_id, metadata)
                      VALUES (:event_uuid, :company_id, NULL, 'PULSO_EXTRA_IGNORADO', 'leitura', :entity_id, :metadata)",
@@ -121,6 +121,17 @@ if ($action === "FINALIZE_EXPIRED") {
                         JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES,
                     ),
                 ]);
+                // Leva ao Central: lá a passagem chegou contando (SENSOR_EVENTO_RECEBIDO)
+                // e precisa sair da contagem, senão o site e o relatório do Central
+                // mostram 2 a 3 sacas por saca. Ação própria, sem nova leitura.
+                record_operational_event(
+                    $pdo,
+                    ["id" => null, "company_id" => (int) $device["company_id"]],
+                    "PULSO_EXTRA_IGNORADO",
+                    "sensor_event",
+                    $sensorEventId,
+                    ["carregamento_id" => (int) $loadingId, "source" => "pulso_sem_resultado_do_leitor"],
+                );
                 $finalized[] = ["sensor_event_id" => $sensorEventId, "result" => "PULSO_EXTRA"];
                 continue;
             }

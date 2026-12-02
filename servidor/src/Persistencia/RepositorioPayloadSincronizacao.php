@@ -45,7 +45,7 @@ final class RepositorioPayloadSincronizacao
             return $payload;
         }
 
-        if ($action === "SENSOR_EVENTO_RECEBIDO") {
+        if ($action === "SENSOR_EVENTO_RECEBIDO" || $action === "PULSO_EXTRA_IGNORADO") {
             $sourceLoadingId = filter_var($data["carregamento_id"] ?? null, FILTER_VALIDATE_INT);
             if ($sourceLoadingId !== false && (int) $sourceLoadingId > 0) {
                 $remoteLoadingId = $this->buscarCarregamentoRemoto($companyId, (int) $sourceLoadingId);

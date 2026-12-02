@@ -239,6 +239,7 @@ try {
             "SENSOR_EVENTO_RECEBIDO",
             "LEITURA_REGISTRADA",
             "LEITURA_ERRO_SUBSTITUIDA",
+            "PULSO_EXTRA_IGNORADO",
             "EXCESSO_DETECTADO",
             "PARADA_PRODUTO_INCORRETO",
             "REMOCAO_UNIDADE_E_PARADA_FISICA_CONFIRMADAS",
@@ -1011,6 +1012,44 @@ try {
                         ServicoPausasCarregamento::reclassificarPassagens($pdo, $replacementLoadingId);
                         $entityId = (int) $replacedReadingId;
                     }
+                }
+            }
+        }
+
+        if ($action === "PULSO_EXTRA_IGNORADO") {
+            // Modo leitura_antes_do_pulso: o PC concluiu que esta passagem foi
+            // pulso extra do CLP (nenhum resultado do leitor). Ela sai da meta no
+            // Central; a linha fica para auditoria. Sem passagem, só registra.
+            $extraUuid = trim((string) ($data["event_uuid"] ?? ""));
+            $sourceLoadingId = (int) ($data["carregamento_id"] ?? 0);
+            $remoteLoadingId = filter_var($data["remote_carregamento_id"] ?? null, FILTER_VALIDATE_INT);
+            $extraLoadingId = preg_match('/^[a-f0-9-]{36}$/i', $extraUuid) === 1
+                ? $resolveLoadingId(
+                    $companyId,
+                    $remoteLoadingId !== false && $remoteLoadingId > 0 ? (int) $remoteLoadingId : 0,
+                    $sourceLoadingId,
+                )
+                : null;
+            if ($extraLoadingId !== null) {
+                $markExtra = $pdo->prepare(
+                    "UPDATE eventos_sensor s
+                     JOIN carregamentos c ON c.id = s.carregamento_id
+                     SET s.conta_na_meta_origem = 0, s.conta_na_meta = 0
+                     WHERE s.event_uuid = :event_uuid AND s.carregamento_id = :loading_id
+                       AND s.equipment_id = :equipment_id AND c.company_id = :company_id
+                       AND NOT EXISTS (
+                         SELECT 1 FROM leituras l
+                         WHERE l.sensor_event_id = s.id AND l.result IN ('VALIDO', 'PRODUTO_INCORRETO')
+                       )",
+                );
+                $markExtra->execute([
+                    "event_uuid" => $extraUuid,
+                    "loading_id" => $extraLoadingId,
+                    "equipment_id" => (int) $installationEquipmentId,
+                    "company_id" => $companyId,
+                ]);
+                if ($markExtra->rowCount() > 0) {
+                    ServicoPausasCarregamento::reclassificarPassagens($pdo, $extraLoadingId);
                 }
             }
         }

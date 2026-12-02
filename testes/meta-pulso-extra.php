@@ -53,6 +53,17 @@ confere(preg_match('/trace_scanner_link_mode\(\) === "leitura_antes_do_pulso"\) 
     && str_contains($leitura, '$goalCheck = trace_loading_goal_check('), 'A leitura que se liga ao pulso avalia a meta nesse momento.');
 confere(str_contains($leitura, 'id = :claimed_sensor_event_id OR EXISTS'), 'A posição para excesso ignora pulsos ainda sem resultado.');
 
+// Central: o pulso extra vai pela fila como ação própria e sai da meta lá.
+$sync = (string) file_get_contents(__DIR__ . '/../servidor/api/sincronizacao/sincronizacao_eventos.php');
+$payload = (string) file_get_contents(__DIR__ . '/../servidor/src/Persistencia/RepositorioPayloadSincronizacao.php');
+confere(preg_match('/"PULSO_EXTRA_IGNORADO",\s*"sensor_event",\s*\$sensorEventId,/', $sensor) === 1, 'O PC põe o pulso extra na fila de sincronização.');
+confere(str_contains($payload, '$action === "SENSOR_EVENTO_RECEBIDO" || $action === "PULSO_EXTRA_IGNORADO"'), 'O envio leva o event_uuid da passagem e o carregamento remoto.');
+confere(preg_match('/"LEITURA_ERRO_SUBSTITUIDA",\s*"PULSO_EXTRA_IGNORADO",/', $sync) === 1, 'O reenvio do pulso extra é seguro (não trava o lote).');
+confere(str_contains($sync, 'if ($action === "PULSO_EXTRA_IGNORADO") {')
+    && str_contains($sync, 'SET s.conta_na_meta_origem = 0, s.conta_na_meta = 0')
+    && str_contains($sync, "l.result IN ('VALIDO', 'PRODUTO_INCORRETO')"), 'O Central tira a passagem da meta, sem mexer em passagem que tem código.');
+confere(!preg_match('/PULSO_EXTRA_IGNORADO[^}]*INSERT INTO leituras/s', substr($sync, (int) strpos($sync, 'if ($action === "PULSO_EXTRA_IGNORADO") {'), 2500)), 'O Central não cria leitura para o pulso extra (sem 1062).');
+
 if ($falhas > 0) {
     exit(1);
 }
