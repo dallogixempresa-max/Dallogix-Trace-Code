@@ -81,7 +81,7 @@ confere(liga($db, $base) === 1, 'Quando o pulso chega, o código vai para a pass
 
 // 2) Pulso anterior à captura nunca recebe o resultado (saca que saiu sem resultado).
 $db = banco();
-pulso($db, 1, $base - 300);
+pulso($db, 1, $base - 800);
 confere(liga($db, $base) === null, 'Pulso anterior à captura não recebe o código da saca seguinte.');
 pulso($db, 2, $base + 700);
 confere(liga($db, $base) === 2, 'O código vai para o pulso da própria saca, não para a anterior em aberto.');
@@ -140,7 +140,37 @@ $prazo = trace_scanner_timing()['no_read_deadline_ms'] + 3000;
 pulso($db, 1, $base + $prazo + 500);
 confere(liga($db, $base) === null, 'Pulso além do prazo de segurança não recebe o resultado antigo.');
 
-// 9) O modo sequencial não mudou: lá o código vai para o pulso ANTERIOR.
+// 9) Bancada 02/12: o CLP pulsa junto com o resultado e o Wedge entrega o
+//    código 10–25 ms DEPOIS do início do pulso. Dentro da tolerância (300 ms) liga.
+$db = banco();
+pulso($db, 1, $base - 19);
+confere(liga($db, $base) === 1, 'Código 19 ms depois do início do pulso é ligado a ele.');
+$db = banco();
+pulso($db, 1, $base - 23);
+confere(liga($db, $base) === 1, 'Código 23 ms depois do início do pulso é ligado a ele.');
+confere(trace_pulse_before_read_tolerance_ms() === 300, 'A tolerância padrão é 300 ms.');
+putenv('TRACE_SCANNER_PULSE_BEFORE_READ_TOLERANCE_MS=0');
+$db = banco();
+pulso($db, 1, $base - 19);
+confere(liga($db, $base) === null, 'Com tolerância 0 vale a regra estrita (pulso depois da captura).');
+putenv('TRACE_SCANNER_PULSE_BEFORE_READ_TOLERANCE_MS');
+
+// 10) Dois sacos reais em sequência (~1 s), cada código chegando 10–25 ms
+//     depois do próprio pulso: nenhum rouba o pulso do saco anterior.
+$db = banco();
+foreach ([1 => 0, 2 => 1000, 3 => 2050] as $saca => $offset) {
+    pulso($db, $saca, $base + $offset);
+}
+confere(liga($db, $base + 15) === 1, 'Saco 1 (código 15 ms depois do pulso) fica com o próprio pulso.');
+confere(liga($db, $base + 1000 + 22) === 2, 'Saco 2 fica com o próprio pulso, sem pegar o do saco 1.');
+confere(liga($db, $base + 2050 + 10) === 3, 'Saco 3 fica com o próprio pulso.');
+// Código antes do pulso (caso normal) continua valendo junto com a tolerância.
+$db = banco();
+pulso($db, 1, $base - 15);
+pulso($db, 2, $base + 1000);
+confere(liga($db, $base) === 1 && liga($db, $base + 600) === 2, 'Código antes do pulso e código logo depois do pulso convivem na ordem.');
+
+// 11) O modo sequencial não mudou: lá o código vai para o pulso ANTERIOR.
 putenv('TRACE_SCANNER_LINK_MODE');
 $db = banco();
 pulso($db, 1, $base - 300);

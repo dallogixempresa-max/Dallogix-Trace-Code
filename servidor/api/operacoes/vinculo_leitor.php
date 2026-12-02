@@ -318,6 +318,18 @@ function trace_sequential_open_passages(
 }
 
 /**
+ * Modo leitura_antes_do_pulso: quanto o pulso M2052 pode ter começado ANTES da
+ * captura do código e ainda receber esse código (atraso do Wedge até a tela).
+ * Precisa ficar abaixo do intervalo entre duas sacas reais. Padrão 300 ms.
+ */
+function trace_pulse_before_read_tolerance_ms(): int
+{
+    $raw = getenv("TRACE_SCANNER_PULSE_BEFORE_READ_TOLERANCE_MS");
+    $parsed = filter_var($raw === false || trim((string) $raw) === "" ? 300 : trim((string) $raw), FILTER_VALIDATE_INT);
+    return max(0, min(1000, $parsed === false ? 300 : (int) $parsed));
+}
+
+/**
  * Modo leitura_antes_do_pulso: passagens do carregamento ainda sem resultado
  * cujo pulso M2052 começou DEPOIS da captura, do pulso mais antigo para o mais
  * novo. O teto é o prazo de segurança do FINALIZE_EXPIRED (contado da captura):
@@ -335,6 +347,7 @@ function trace_pulse_after_read_open_passages(
     $lockSql = $forUpdate ? " FOR UPDATE" : "";
     $limit = TRACE_SEQUENTIAL_QUEUE_LIMIT;
     $deadlineMs = trace_scanner_timing()["no_read_deadline_ms"] + 3000;
+    $toleranceMs = trace_pulse_before_read_tolerance_ms();
     // O início do pulso fica até TRACE_MODBUS_PASSAGE_WINDOW_MAX_MS antes da
     // detecção: a busca começa nessa folga e a conferência exata vem abaixo.
     $statement = $pdo->prepare(
@@ -354,8 +367,8 @@ function trace_pulse_after_read_open_passages(
     $statement->execute([
         "loading_id" => $loadingId,
         "equipment_id" => $equipmentId,
-        "device_scan_from" => trace_epoch_ms_to_sql_datetime($scanObservedAtMs),
-        "server_scan_ms" => $scanObservedAtMs,
+        "device_scan_from" => trace_epoch_ms_to_sql_datetime($scanObservedAtMs - $toleranceMs),
+        "server_scan_ms" => $scanObservedAtMs - $toleranceMs,
     ]);
 
     $open = [];
@@ -370,8 +383,11 @@ function trace_pulse_after_read_open_passages(
             ? trace_modbus_passage_from_ms($row["modbus_passage_from_epoch_ms"], $detectedAtMs)
             : null;
         $pulseStartMs = $fromMs ?? $detectedAtMs;
-        // Causa invertida: o pulso precisa começar depois da captura.
-        if ($pulseStartMs <= $scanObservedAtMs) {
+        // Causa invertida: o pulso precisa começar depois da captura. O CLP dá
+        // o pulso no mesmo instante em que o leitor envia o resultado ao PC e o
+        // Wedge entrega o código alguns ms depois (10–25 ms medidos na bancada):
+        // por isso um pulso iniciado até a tolerância ANTES da captura vale.
+        if ($pulseStartMs <= $scanObservedAtMs - $toleranceMs) {
             continue;
         }
         if ($pulseStartMs > $scanObservedAtMs + $deadlineMs) {

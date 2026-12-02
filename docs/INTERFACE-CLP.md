@@ -357,6 +357,10 @@ Regras desse modo (o padrão continua `sequencial`; nada muda sem a chave):
   `association_wait_ms` = prazo de segurança + 3 s (em vez de 3 s), para cobrir
   a saca inteira passando. Se o pulso não vier nesse tempo, a leitura entra em
   "Leituras sem passagem".
+- O CLP dá o pulso junto com o resultado e o Wedge entrega o código 10–25 ms
+  depois (medido na bancada em 02/12/2026): um pulso que começou até
+  `TRACE_SCANNER_PULSE_BEFORE_READ_TOLERANCE_MS` (padrão 300 ms, 0–1000) ANTES da
+  captura ainda recebe o código. Mantenha abaixo do intervalo entre duas sacas.
 - Duas leituras antes de um pulso (sacas coladas) são ligadas na ordem: o 1º
   pulso fica com a 1ª leitura, o 2º com a 2ª.
 - Um pulso que chega depois do prazo de segurança, contado da captura, não
