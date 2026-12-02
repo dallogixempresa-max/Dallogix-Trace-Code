@@ -238,6 +238,7 @@ try {
             "CARREGAMENTO_FINALIZADO",
             "SENSOR_EVENTO_RECEBIDO",
             "LEITURA_REGISTRADA",
+            "LEITURA_ERRO_SUBSTITUIDA",
             "EXCESSO_DETECTADO",
             "PARADA_PRODUTO_INCORRETO",
             "REMOCAO_UNIDADE_E_PARADA_FISICA_CONFIRMADAS",
@@ -791,6 +792,17 @@ try {
             ]);
             $existingSyncedReading = $findSyncedReading->fetch(PDO::FETCH_ASSOC);
             $readingInserted = false;
+            // Reenvio do ERROR original depois de LEITURA_ERRO_SUBSTITUIDA: a
+            // leitura central já tem o código válido e continua sendo a mesma.
+            $replayOfReplacedError = $existingSyncedReading !== false
+                && $readingResult === "SEM_LEITURA" && $readingBarcode === null
+                && ($data["no_read"] ?? false) === true
+                && in_array((string) $existingSyncedReading["result"], ["VALIDO", "PRODUTO_INCORRETO"], true)
+                && (string) ($existingSyncedReading["barcode"] ?? "") !== "";
+            if ($replayOfReplacedError) {
+                $readingResult = (string) $existingSyncedReading["result"];
+                $readingBarcode = (string) $existingSyncedReading["barcode"];
+            }
             if ($existingSyncedReading !== false) {
                 if (
                     (int) $existingSyncedReading["carregamento_id"] !== $loadingId
@@ -919,6 +931,87 @@ try {
                     "id" => $loadingId,
                     "company_id" => $readingCompanyId,
                 ]);
+            }
+        }
+
+        if ($action === "LEITURA_ERRO_SUBSTITUIDA") {
+            // O PC trocou na mesma leitura o ERROR (SEM_LEITURA) pelo código
+            // válido da mesma saca. A central aplica a troca na leitura da mesma
+            // passagem; sem essa leitura (ou já trocada) só registra a auditoria.
+            $replacementResult = strtoupper(trim((string) ($data["result"] ?? "")));
+            $replacementBarcode = trim((string) ($data["barcode"] ?? ""));
+            $replacementSensorUuid = trim((string) ($data["sensor_event_uuid"] ?? ""));
+            $sourceLoadingId = (int) ($data["carregamento_id"] ?? 0);
+            $remoteLoadingId = filter_var($data["remote_carregamento_id"] ?? null, FILTER_VALIDATE_INT);
+            $replacementLoadingId = in_array($replacementResult, ["VALIDO", "PRODUTO_INCORRETO"], true)
+                && $replacementBarcode !== ""
+                && preg_match('/^[a-f0-9-]{36}$/i', $replacementSensorUuid) === 1
+                ? $resolveLoadingId(
+                    $companyId,
+                    $remoteLoadingId !== false && $remoteLoadingId > 0 ? (int) $remoteLoadingId : 0,
+                    $sourceLoadingId,
+                )
+                : null;
+            if ($replacementLoadingId !== null) {
+                $findReplacedReading = $pdo->prepare(
+                    "SELECT l.id FROM leituras l
+                     JOIN eventos_sensor s ON s.id = l.sensor_event_id
+                     JOIN carregamentos c ON c.id = l.carregamento_id
+                     WHERE s.event_uuid = :event_uuid AND l.carregamento_id = :loading_id
+                       AND s.equipment_id = :equipment_id AND c.company_id = :company_id
+                       AND l.result = 'SEM_LEITURA' AND l.barcode IS NULL
+                     LIMIT 1 FOR UPDATE",
+                );
+                $findReplacedReading->execute([
+                    "event_uuid" => $replacementSensorUuid,
+                    "loading_id" => $replacementLoadingId,
+                    "equipment_id" => (int) $installationEquipmentId,
+                    "company_id" => $companyId,
+                ]);
+                $replacedReadingId = $findReplacedReading->fetchColumn();
+                if ($replacedReadingId !== false) {
+                    $replacementLookup = ValidadorCodigoBarras::normalizarDuplicacaoGtin($replacementBarcode);
+                    $replacementProductId = null;
+                    $sourceProductId = filter_var($data["product_id"] ?? null, FILTER_VALIDATE_INT);
+                    if ($sourceProductId !== false && $sourceProductId > 0) {
+                        $productStmt = $pdo->prepare(
+                            "SELECT id FROM produtos WHERE company_id = :company_id AND remote_product_id = :source_product_id LIMIT 1",
+                        );
+                        $productStmt->execute(["company_id" => $companyId, "source_product_id" => (int) $sourceProductId]);
+                        $resolvedProductId = $productStmt->fetchColumn();
+                        $replacementProductId = $resolvedProductId !== false ? (int) $resolvedProductId : null;
+                    }
+                    if ($replacementProductId === null) {
+                        $barcodeProduct = $pdo->prepare(
+                            "SELECT product_id FROM codigos_produtos WHERE company_id = :company_id AND barcode = :barcode LIMIT 1",
+                        );
+                        $barcodeProduct->execute(["company_id" => $companyId, "barcode" => $replacementLookup]);
+                        $resolvedProductId = $barcodeProduct->fetchColumn();
+                        $replacementProductId = $resolvedProductId !== false ? (int) $resolvedProductId : null;
+                    }
+                    // Mesma regra do LEITURA_REGISTRADA: VALIDO sem produto central não existe.
+                    if ($replacementResult === "VALIDO" && $replacementProductId === null) {
+                        $replacementResult = ValidadorCodigoBarras::codigoDecodificadoConfiavel($replacementLookup)
+                            ? "PRODUTO_INCORRETO"
+                            : "SEM_LEITURA";
+                    }
+                    if ($replacementResult !== "SEM_LEITURA") {
+                        $pdo->prepare(
+                            "UPDATE leituras SET result = :result, barcode = :barcode, product_id = :product_id
+                             WHERE id = :id AND company_id = :company_id
+                               AND result = 'SEM_LEITURA' AND barcode IS NULL",
+                        )->execute([
+                            "result" => $replacementResult,
+                            "barcode" => $replacementBarcode,
+                            "product_id" => $replacementProductId,
+                            "id" => (int) $replacedReadingId,
+                            "company_id" => $companyId,
+                        ]);
+                        // Recalcula conta_na_meta das passagens e leituras e o contador de válidas.
+                        ServicoPausasCarregamento::reclassificarPassagens($pdo, $replacementLoadingId);
+                        $entityId = (int) $replacedReadingId;
+                    }
+                }
             }
         }
 

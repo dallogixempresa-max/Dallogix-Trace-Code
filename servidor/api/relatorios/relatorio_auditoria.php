@@ -1120,6 +1120,7 @@ if ($divergences === []) {
 if ($occurrences !== []) {
     $occurrenceLabels = [
         "FALHA_SEM_LEITURA" => "Falha na leitura do código de barras",
+        "LEITURA_ERRO_SUBSTITUIDA" => "ERROR do leitor substituído por código válido",
         "PRODUTO_INCORRETO" => "Produto incorreto",
         "SACA_RASGADA" => "Saca rasgada",
         "SACA_AVARIADA" => "Saca avariada",

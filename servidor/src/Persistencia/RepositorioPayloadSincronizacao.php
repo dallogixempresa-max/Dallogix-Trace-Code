@@ -29,7 +29,7 @@ final class RepositorioPayloadSincronizacao
             return $payload;
         }
 
-        if ($action === "LEITURA_REGISTRADA") {
+        if ($action === "LEITURA_REGISTRADA" || $action === "LEITURA_ERRO_SUBSTITUIDA") {
             $sourceLoadingId = filter_var($data["carregamento_id"] ?? null, FILTER_VALIDATE_INT);
             if ($sourceLoadingId !== false && (int) $sourceLoadingId > 0) {
                 $remoteLoadingId = $this->buscarCarregamentoRemoto($companyId, (int) $sourceLoadingId);

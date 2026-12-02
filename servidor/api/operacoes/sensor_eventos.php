@@ -5,6 +5,7 @@ define("TRACE_SKIP_SESSION", true);
 
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
 require_once __DIR__ . "/temporizacao_leitor.php";
+require_once __DIR__ . "/vinculo_leitor.php";
 require_once __DIR__ . "/../../src/Aplicacao/ServicoComandoClp.php";
 require_once __DIR__ . "/../../src/Aplicacao/ServicoPausasCarregamento.php";
 
@@ -87,6 +88,41 @@ if ($action === "FINALIZE_EXPIRED") {
         $finalized = [];
         foreach ($events->fetchAll(PDO::FETCH_ASSOC) as $pendingSensorEvent) {
             $sensorEventId = (int) $pendingSensorEvent["id"];
+            // Modo leitura_antes_do_pulso: o pulso só conta quando fecha um
+            // resultado do leitor (código ou ERROR) que chegou antes dele. Pulso
+            // que ninguém reclamou é "pulso extra" do CLP: fica registrado para
+            // auditoria, não conta na meta, não vira falha e não pede foto.
+            if (trace_scanner_link_mode() === "leitura_antes_do_pulso") {
+                $pdo->prepare(
+                    "UPDATE eventos_sensor SET conta_na_meta_origem = 0, conta_na_meta = 0
+                     WHERE id = :sensor_event_id AND carregamento_id = :loading_id",
+                )->execute(["sensor_event_id" => $sensorEventId, "loading_id" => (int) $loadingId]);
+                $pdo->prepare(
+                    "INSERT INTO leituras
+                     (company_id, carregamento_id, sensor_event_id, product_id, barcode, attempt_number, result, conta_na_meta, read_at)
+                     VALUES (:company_id, :loading_id, :sensor_event_id, NULL, NULL, 1, 'SEM_LEITURA', 0, NOW(3))",
+                )->execute([
+                    "company_id" => $device["company_id"],
+                    "loading_id" => (int) $loadingId,
+                    "sensor_event_id" => $sensorEventId,
+                ]);
+                $extraReadingId = (int) $pdo->lastInsertId();
+                // Só auditoria local: não entra na fila de sincronização.
+                $pdo->prepare(
+                    "INSERT INTO logs_auditoria (event_uuid, company_id, user_id, action, entity_type, entity_id, metadata)
+                     VALUES (:event_uuid, :company_id, NULL, 'PULSO_EXTRA_IGNORADO', 'leitura', :entity_id, :metadata)",
+                )->execute([
+                    "event_uuid" => trace_uuid_v4(),
+                    "company_id" => (int) $device["company_id"],
+                    "entity_id" => $extraReadingId,
+                    "metadata" => json_encode(
+                        ["sensor_event_id" => $sensorEventId, "source" => "pulso_sem_resultado_do_leitor"],
+                        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES,
+                    ),
+                ]);
+                $finalized[] = ["sensor_event_id" => $sensorEventId, "result" => "PULSO_EXTRA"];
+                continue;
+            }
             $eventAtEpochMs = (int) ($pendingSensorEvent["event_at_epoch_ms"] ?? 0);
             if ($eventAtEpochMs < 1) {
                 $eventAtEpochMs = $pendingSensorEvent["device_detected_at"] !== null

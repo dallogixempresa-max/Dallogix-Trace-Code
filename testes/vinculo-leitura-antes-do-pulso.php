@@ -93,22 +93,51 @@ confere(liga($db, $base, true) === 1, 'O ERROR é ligado ao pulso da própria sa
 pulso($db, 2, $base + 1600);
 confere(liga($db, $base + 1000) === 2, 'Depois de um ERROR a saca seguinte recebe o próprio código.');
 
-// 4) Duas leituras antes de um pulso (sacas coladas): cada pulso vai para a
-//    leitura mais antiga ainda pendente, na ordem.
+// 4) Vários resultados antes de um pulso (leitor redisparando na mesma saca):
+//    o pulso fecha a saca com o 1º; os seguintes são absorvidos por ela e nunca
+//    pulam para o pulso seguinte ("recebe o pulso, apaga e espera o outro").
 $db = banco();
 pulso($db, 1, $base + 900);
 pulso($db, 2, $base + 1500);
-confere(liga($db, $base) === 1, 'A 1ª leitura pendente fica com o 1º pulso.');
-confere(liga($db, $base + 400) === 2, 'A 2ª leitura pendente fica com o 2º pulso, mesmo capturada antes do 1º pulso.');
+confere(liga($db, $base) === 1, 'O 1º resultado fica com o 1º pulso.');
+$m = trace_scanner_event_match($db, 1, 1, $base + 400);
+confere($m['best'] === null && ($m['absorbed_by']['sensor_event_id'] ?? null) === 1, 'O 2º resultado da mesma saca é absorvido pelo 1º pulso e não vai para o 2º.');
+$m = trace_scanner_event_match($db, 1, 1, $base + 1250);
+confere(($m['best']['sensor_event_id'] ?? null) === 2, 'Resultado capturado mais de 300 ms depois do 1º pulso vai para o 2º.');
 
-// 5) Pulso sem leitura: fica sem resultado (o FINALIZE_EXPIRED o fecha como
-//    SEM_LEITURA) e não rouba o código da saca seguinte.
+// 5) Pulso sem leitura (pulso extra do CLP, ex.: 2 pulsos por saca): fica sem
+//    resultado (o FINALIZE_EXPIRED o registra como pulso extra, sem contar) e
+//    não rouba o código da saca seguinte.
 $db = banco();
 pulso($db, 1, $base + 500);
 pulso($db, 2, $base + 1500);
-confere(liga($db, $base + 1000) === 2, 'A leitura da 2ª saca não vai para o pulso da 1ª, que não teve leitura.');
+confere(liga($db, $base + 1000) === 2, 'A leitura da 2ª saca não vai para o pulso anterior à captura.');
 $aberto = $db->query('SELECT COUNT(*) FROM eventos_sensor s WHERE NOT EXISTS (SELECT 1 FROM leituras l WHERE l.sensor_event_id = s.id)')->fetchColumn();
-confere((int) $aberto === 1, 'O pulso sem leitura continua em aberto para virar SEM_LEITURA.');
+confere((int) $aberto === 1, 'O pulso sem leitura continua em aberto para virar pulso extra.');
+
+// 5b) Bancada 16:21:57: pulso A antes da leitura, código, pulso B depois.
+//     Com o código 504 ms antes de B e 0 ms de tolerância extra além da padrão,
+//     o código fica com B; A vira pulso extra (não conta) -> 1 saca.
+$db = banco();
+pulso($db, 1, $base);            // pulso A (antes do código, fora da tolerância)
+pulso($db, 2, $base + 504);      // pulso B
+confere(liga($db, $base + 400) === 2, '2 pulsos por saca: o código fica com o pulso depois dele.');
+$db = banco();
+pulso($db, 1, $base);
+pulso($db, 2, $base + 525);
+// Bancada 16:22:00: pulso A 00,711, código 00,946, pulso B 01,236 (B recebeu um ERROR).
+confere(liga($db, $base + 235) === 2, 'Sem tolerância, o código 235 ms depois do pulso A fica com o pulso B (depois dele); A vira extra.');
+$m = trace_scanner_event_match($db, 1, 1, $base + 480, false, true);
+confere($m['best'] === null && ($m['absorbed_by']['sensor_event_id'] ?? null) === 2, 'ERROR da mesma saca, antes do pulso B, é absorvido por B (já fechado com o código).');
+
+// 5c) Mão parada na frente: ERROR a cada 0,1 s e pulso a cada 0,3 s. Cada pulso
+//     que recebe um ERROR conta; os ERROR entre pulsos são absorvidos. (O CLP
+//     precisa parar de pulsar enquanto o sensor está bloqueado para contar 1.)
+$db = banco();
+foreach ([1 => 300, 2 => 600, 3 => 900] as $id => $t) { pulso($db, $id, $base + $t); }
+$ligadas = [];
+foreach ([0, 100, 200, 400, 500, 700, 800] as $t) { $ligadas[] = liga($db, $base + $t, true); }
+confere(array_values(array_filter($ligadas)) === [1, 2, 3], 'Rajada: cada pulso fica com no máximo 1 ERROR; os demais são absorvidos.');
 
 // 6) Sacas de 30 cm e 60 cm a 0,7 m/s: o tempo da leitura ao pulso muda com o
 //    tamanho da saca (o pulso vem 0,4 s depois do fim da saca), sem janela.
@@ -121,7 +150,8 @@ foreach ($sacas as $saca => $comprimento) {
     $passaMs = (int) round($comprimento / $velocidade * 1000);
     $capturas[$saca] = $cursor + 150;
     pulso($db, $saca, $cursor + $passaMs + 400);
-    $cursor += $passaMs + 140;
+    // Requisito desta regra: a leitura da saca seguinte vem depois do pulso desta.
+    $cursor += $passaMs + 400 + 300;
 }
 foreach ($capturas as $saca => $captura) {
     confere(liga($db, $captura) === $saca, "Saca {$saca} ({$sacas[$saca]} m) recebe o próprio código.");
@@ -141,19 +171,21 @@ pulso($db, 1, $base + $prazo + 500);
 confere(liga($db, $base) === null, 'Pulso além do prazo de segurança não recebe o resultado antigo.');
 
 // 9) Bancada 02/12: o CLP pulsa junto com o resultado e o Wedge entrega o
-//    código 10–25 ms DEPOIS do início do pulso. Dentro da tolerância (300 ms) liga.
+//    código 10–25 ms DEPOIS do início do pulso. Com a tolerância ligada (300 ms) liga.
+putenv('TRACE_SCANNER_PULSE_BEFORE_READ_TOLERANCE_MS=300');
 $db = banco();
 pulso($db, 1, $base - 19);
 confere(liga($db, $base) === 1, 'Código 19 ms depois do início do pulso é ligado a ele.');
 $db = banco();
 pulso($db, 1, $base - 23);
 confere(liga($db, $base) === 1, 'Código 23 ms depois do início do pulso é ligado a ele.');
-confere(trace_pulse_before_read_tolerance_ms() === 300, 'A tolerância padrão é 300 ms.');
+putenv('TRACE_SCANNER_PULSE_BEFORE_READ_TOLERANCE_MS');
+confere(trace_pulse_before_read_tolerance_ms() === 0, 'Sem configuração a tolerância é 0 (sem tempo no software).');
 putenv('TRACE_SCANNER_PULSE_BEFORE_READ_TOLERANCE_MS=0');
 $db = banco();
 pulso($db, 1, $base - 19);
 confere(liga($db, $base) === null, 'Com tolerância 0 vale a regra estrita (pulso depois da captura).');
-putenv('TRACE_SCANNER_PULSE_BEFORE_READ_TOLERANCE_MS');
+putenv('TRACE_SCANNER_PULSE_BEFORE_READ_TOLERANCE_MS=300');
 
 // 10) Dois sacos reais em sequência (~1 s), cada código chegando 10–25 ms
 //     depois do próprio pulso: nenhum rouba o pulso do saco anterior.
@@ -169,6 +201,8 @@ $db = banco();
 pulso($db, 1, $base - 15);
 pulso($db, 2, $base + 1000);
 confere(liga($db, $base) === 1 && liga($db, $base + 600) === 2, 'Código antes do pulso e código logo depois do pulso convivem na ordem.');
+
+putenv('TRACE_SCANNER_PULSE_BEFORE_READ_TOLERANCE_MS');
 
 // 11) O modo sequencial não mudou: lá o código vai para o pulso ANTERIOR.
 putenv('TRACE_SCANNER_LINK_MODE');

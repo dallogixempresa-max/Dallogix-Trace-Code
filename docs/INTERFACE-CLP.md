@@ -183,6 +183,7 @@ janela de aceitação        = de (chegada prevista − 250 ms) até (chegada pr
 | Tolerância antes da chegada | 250 ms | `TRACE_SCANNER_EARLY_TOLERANCE_MS` (0–2.000 ms) |
 | Folga depois da chegada | 1.500 ms | `TRACE_SCANNER_NO_READ_TIMEOUT_MS` |
 | Regra de ligação do código à passagem | pela ordem, sem tempo (`sequencial`) | `TRACE_SCANNER_LINK_MODE` (`sequencial`, `janela` ou `leitura_antes_do_pulso`) |
+| Código válido substitui o ERROR da mesma saca | ligado (`1`) | `TRACE_SCANNER_VALID_REPLACES_ERROR` (`1` ou `0`; seção "Código válido prevalece sobre ERROR") |
 
 Regras:
 
@@ -373,3 +374,75 @@ Limitação conhecida: se o resultado de uma saca se perder e o pulso dela chega
 depois da captura da saca seguinte, o código da seguinte vai para o pulso da
 anterior (desloca uma saca), como no modo sequencial. A contagem por produto não
 muda, porque cada código continua registrado.
+
+## Código válido prevalece sobre ERROR na mesma saca (`TRACE_SCANNER_VALID_REPLACES_ERROR`)
+
+Na bancada o leitor às vezes redispara na mesma saca: manda `ERROR` e, poucas
+centenas de ms depois, o código (ou o código e depois `ERROR`). O primeiro
+resultado fechava a passagem e o código válido virava "leitura sem passagem".
+Com `TRACE_SCANNER_VALID_REPLACES_ERROR=1` (padrão; `0` desliga), nos modos
+`sequencial` e `leitura_antes_do_pulso` (o modo `janela` não muda), um código
+válido **troca o ERROR pelo código na mesma leitura** quando, todas juntas:
+
+1. o código não encontrou passagem em aberto (nenhuma passagem candidata);
+2. a passagem **mais recente** do carregamento/Dala (pela hora do sensor) tem a
+   leitura `SEM_LEITURA` gravada por um `ERROR` do leitor — não pelo prazo de
+   segurança (`FINALIZE_EXPIRED`). As duas ficam iguais em `leituras`; a
+   diferença está no `LEITURA_REGISTRADA` de `logs_auditoria`: o ERROR grava
+   `"no_read": true` e o prazo grava `"source": "sensor_timeout"`;
+3. nenhuma passagem mais nova entrou no sensor depois dela (é a mais recente);
+4. o código chegou dentro do prazo de segurança daquela passagem
+   (`no_read_deadline_ms` + 3 s contados da detecção) e a passagem é a que a
+   regra do próprio modo daria ao código se ela estivesse em aberto: no
+   `sequencial` o código não pode ser anterior ao início do pulso; no
+   `leitura_antes_do_pulso` o pulso não pode ter começado mais que
+   `TRACE_SCANNER_PULSE_BEFORE_READ_TOLERANCE_MS` antes da captura (senão o
+   código é da saca seguinte, cujo pulso ainda não chegou, e espera por ele);
+5. o código, classificado pela mesma regra de uma leitura normal (catálogo,
+   romaneio, cota), resulta em `VALIDO` ou `PRODUTO_INCORRETO`. Código que daria
+   `SEM_LEITURA` segue o caminho de antes.
+
+A troca mantém o id da leitura e a passagem, grava código, produto, resultado e
+`conta_na_meta` como uma leitura normal (contador de válidas, parada e
+ocorrência de produto incorreto incluídos), registra o evento
+`LEITURA_ERRO_SUBSTITUIDA` ("ERROR substituído por código válido") — não um
+segundo `LEITURA_REGISTRADA` — e tira o alarme do ERROR sem apagar histórico: a
+solicitação de foto `SEM_LEITURA` ainda não capturada vira `DESCARTADA` (no
+`PRODUTO_INCORRETO` ela vira foto de produto incorreto) e a ocorrência
+`FALHA_SEM_LEITURA` daquele ERROR passa a `LEITURA_ERRO_SUBSTITUIDA` com a nota.
+A central recebe o evento e aplica a mesma troca na leitura da passagem.
+
+Continua igual:
+
+- o mesmo código lido duas vezes na mesma saca não conta de novo (a 2ª leitura
+  não acha passagem em aberto e vira "leitura sem passagem");
+- `ERROR` depois do código da mesma saca nunca sobrescreve o código;
+- o mesmo código em duas sacas seguidas são duas sacas (cada uma tem a própria
+  passagem);
+- código que chega antes da passagem ser registrada continua esperando por ela
+  na tela.
+
+Limitação: se a saca seguinte já entrou no sensor quando o código atrasado do
+redisparo chega, a troca não acontece (condições 1 e 3) e vale a regra normal
+da fila: o código vai para a passagem em aberto, como antes desta chave. Uma foto que já foi capturada para o ERROR permanece arquivada.
+
+### Regra do pulso (02/12/2026, pedido do Thiago: "recebe o pulso, apaga e espera o outro, sem tempo")
+
+No modo `leitura_antes_do_pulso`:
+
+- Cada resultado do leitor (código ou `ERROR`) pertence ao **primeiro pulso M2052
+  depois da captura**. Sem pulso ainda, a tela espera.
+- O pulso que recebe o primeiro resultado **fecha a saca** (conta 1). Os demais
+  resultados da mesma saca (ERROR repetido, código repetido, ERROR depois do
+  código) são **absorvidos** por ela: não contam e não viram "leitura sem
+  passagem". Um código válido ainda **substitui o ERROR** dessa saca.
+- **Pulso extra**: pulso que nenhum resultado reclamou (ex.: 2 ou 3 pulsos por
+  saca). Fica registrado (`PULSO_EXTRA_IGNORADO`, leitura com `conta_na_meta = 0`),
+  **não conta**, não vira falha e não pede foto.
+- `TRACE_SCANNER_PULSE_BEFORE_READ_TOLERANCE_MS` agora tem padrão **0** (sem tempo
+  no software). Só ligue se o Wedge entregar o código depois do pulso.
+- **Requisito/limitação:** a leitura da saca seguinte precisa acontecer **depois**
+  do pulso da saca anterior. Se o CLP atrasar o pulso a ponto de a próxima saca
+  ser lida antes dele, o código dessa próxima saca é absorvido pela anterior.
+- Enquanto o pulso extra não é fechado pelo prazo de segurança, a tela pode
+  mostrar a saca a mais por alguns segundos; o total final fica certo.
