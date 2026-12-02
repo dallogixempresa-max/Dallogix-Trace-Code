@@ -121,7 +121,13 @@ TRACE_COMPOSE_ENV_FILE="$root_dir/.env" TRACE_COMPOSE_PRODUCTION=1 \
   bash "$root_dir/scripts/backup_db.sh" "$root_dir/armazenamento/backups/git-deploy"
 
 deployment_started=1
-git checkout --detach "$target_commit"
+# O serviço roda com UMask=0077: sem isto, cada arquivo que o checkout troca
+# nasce 0600 e o nginx (uid 65532) passa a responder 403 nas telas. Os arquivos
+# do repositório são públicos para os containers; segredos ficam fora do Git
+# (.env, armazenamento/), e esses não são tocados aqui.
+(umask 022 && git checkout --detach "$target_commit")
+git ls-files -z | xargs -0 -r chmod a+rX --
+find . -path ./.git -prune -o -path ./armazenamento -prune -o -type d -print0 | xargs -0 -r chmod a+rx --
 release_version="${release_version:-$(git describe --tags --exact-match HEAD 2>/dev/null || true)}"
 if [[ ! "$release_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   release_version="$target_commit"
