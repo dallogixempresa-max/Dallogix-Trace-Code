@@ -50,6 +50,28 @@ confere(str_contains($leitura, 'in_array(trace_scanner_link_mode(), ["leitura_an
 confere(str_contains($sensor, '$countsTowardPlan = trace_scanner_link_mode() !== "leitor" && '), 'No modo leitor o pulso M2052 é gravado sem contar.');
 confere(str_contains($sensor, 'in_array(trace_scanner_link_mode(), ["leitura_antes_do_pulso", "leitor"], true)'), 'Pulso sem leitura no modo leitor não vira falha nem pede foto.');
 
+// Parada imediata: depois do commit o PHP acorda o Node-RED, que busca o
+// comando de parada na hora em vez de esperar a consulta a cada 2 s.
+$fluxo = json_decode((string) file_get_contents(__DIR__ . '/../integracoes/node-red/trace-clp-bridge.flow.json'), true);
+$porId = [];
+foreach ($fluxo as $no) {
+    $porId[$no['id']] = $no;
+}
+$acordar = $porId['command-wake-http-in'] ?? null;
+confere($acordar !== null && $acordar['type'] === 'http in' && $acordar['url'] === '/trace/comandos/agora' && $acordar['method'] === 'post',
+    'O Node-RED tem a rota POST /trace/comandos/agora.');
+confere(in_array('command-claim-build', $acordar['wires'][0] ?? [], true) && in_array('command-wake-response', $acordar['wires'][0] ?? [], true),
+    'A rota responde e dispara a mesma consulta de comandos da Dala.');
+confere(($porId['command-wake-response']['type'] ?? '') === 'http response', 'A rota devolve resposta HTTP.');
+confere(preg_match('/\$pdo->commit\(\);\s*\/\/[^\n]*\n\/\/[^\n]*\nif \(\(\$stopDetails\["command_request_id"\] \?\? null\) !== null\) \{\s*trace_wake_plc_gateway\(\);/', $leitura) === 1,
+    'A leitura acorda o Node-RED só depois do commit e só quando pediu parada.');
+putenv('TRACE_NODE_RED_WAKE_URL');
+confere(trace_wake_plc_gateway() === false, 'Sem URL configurada (Central) não chama nada.');
+putenv('TRACE_NODE_RED_WAKE_URL=ftp://x');
+confere(trace_wake_plc_gateway() === false, 'URL que não é http é ignorada.');
+$compose = (string) file_get_contents(__DIR__ . '/../docker-compose.yml');
+confere(str_contains($compose, 'TRACE_NODE_RED_WAKE_URL: ${TRACE_NODE_RED_WAKE_URL:-http://node-red:1880/trace/comandos/agora}'), 'O PHP do PC recebe a URL do Node-RED.');
+
 if ($falhas > 0) {
     exit(1);
 }

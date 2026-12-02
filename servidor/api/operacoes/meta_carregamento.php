@@ -186,3 +186,26 @@ function trace_loading_goal_check(
         "automatic_stop" => $automaticStop,
     ];
 }
+
+/**
+ * Acorda o Node-RED para buscar já o comando de parada que acabou de ser
+ * gravado (sem esperar a consulta a cada 2 s). Chamar só depois do commit.
+ * Sem TRACE_NODE_RED_WAKE_URL (ou sem Node-RED, como no Central) não faz nada;
+ * o Node-RED continua buscando os comandos sozinho a cada 2 s.
+ */
+function trace_wake_plc_gateway(): bool
+{
+    $url = trim((string) (getenv("TRACE_NODE_RED_WAKE_URL") ?: ""));
+    if ($url === "" || preg_match('#^https?://[^\s]+$#', $url) !== 1) {
+        return false;
+    }
+    $context = stream_context_create([
+        "http" => [
+            "method" => "POST",
+            "timeout" => 0.3,
+            "ignore_errors" => true,
+            "header" => "Content-Length: 0\r\n",
+        ],
+    ]);
+    return @file_get_contents($url, false, $context) !== false;
+}

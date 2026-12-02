@@ -797,6 +797,11 @@ if ($sensorEventId && $errorUpgrade === null && $countsTowardPlan && $wrongProdu
     }
 }
 $pdo->commit();
+// Parada pedida agora (meta ou produto incorreto): o Node-RED busca o comando na
+// hora, em vez de esperar a próxima consulta (até 2 s, uma saca na esteira).
+if (($stopDetails["command_request_id"] ?? null) !== null) {
+    trace_wake_plc_gateway();
+}
 responder_json(
     [
         "data" => [

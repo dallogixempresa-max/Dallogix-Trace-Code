@@ -251,6 +251,35 @@
     ]
   },
   {
+    "id": "command-wake-http-in",
+    "type": "http in",
+    "z": "trace-clp-bridge",
+    "name": "Acordar consulta de comandos (parada imediata)",
+    "url": "/trace/comandos/agora",
+    "method": "post",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 200,
+    "y": 240,
+    "wires": [
+      [
+        "command-wake-response",
+        "command-claim-build"
+      ]
+    ]
+  },
+  {
+    "id": "command-wake-response",
+    "type": "http response",
+    "z": "trace-clp-bridge",
+    "name": "",
+    "statusCode": "204",
+    "headers": {},
+    "x": 440,
+    "y": 240,
+    "wires": []
+  },
+  {
     "id": "command-claim-build",
     "type": "function",
     "z": "trace-clp-bridge",
