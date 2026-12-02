@@ -20,7 +20,9 @@ test("o contador por carregamento é incrementado na mesma transação da leitur
   assert.match(readingsEndpoint, /UPDATE carregamentos SET leituras_validas = leituras_validas \+ 1/);
   const begin = readingsEndpoint.indexOf("$pdo->beginTransaction();");
   const increment = readingsEndpoint.indexOf("SET leituras_validas = leituras_validas + 1");
-  const commit = readingsEndpoint.indexOf("$pdo->commit();");
+  // lastIndexOf: o modo leitor confirma antes a captura com a esteira parada,
+  // que não conta e não passa pelo contador.
+  const commit = readingsEndpoint.lastIndexOf("$pdo->commit();");
   assert.ok(begin !== -1 && increment !== -1 && commit !== -1);
   assert.ok(begin < increment && increment < commit);
 });

@@ -49,9 +49,10 @@ $leitura = (string) file_get_contents("$raiz/leituras.php");
 $meta = (string) file_get_contents("$raiz/meta_carregamento.php");
 confere(str_contains($meta, '$detectedBags = trace_loading_detected_bags($pdo, $loadingId, $equipmentId);'), 'A meta usa a contagem que ignora pulsos sem resultado.');
 confere(str_contains($sensor, '$goal = trace_loading_goal_check('), 'O registro do pulso avalia a meta pela função comum.');
-confere(preg_match('/in_array\(trace_scanner_link_mode\(\), \["leitura_antes_do_pulso", "leitor"\], true\)\) \{\s*\$goalEventAtMs/', $leitura) === 1
+confere(preg_match('/\(\$countsTowardPlan && trace_scanner_link_mode\(\) === "leitura_antes_do_pulso"\) \|\| \$readerCountsMode\)\) \{\s*\$goalEventAtMs/', $leitura) === 1
     && str_contains($leitura, '$goalCheck = trace_loading_goal_check('), 'A leitura que se liga ao pulso avalia a meta nesse momento.');
-confere(str_contains($leitura, 'id = :claimed_sensor_event_id OR EXISTS'), 'A posição para excesso ignora pulsos ainda sem resultado.');
+confere(str_contains($meta, 'id = :claimed_sensor_event_id OR EXISTS')
+    && str_contains($leitura, '$physicalEventPosition = trace_loading_physical_position('), 'A posição para excesso ignora pulsos ainda sem resultado.');
 
 // Central: o pulso extra vai pela fila como ação própria e sai da meta lá.
 $sync = (string) file_get_contents(__DIR__ . '/../servidor/api/sincronizacao/sincronizacao_eventos.php');

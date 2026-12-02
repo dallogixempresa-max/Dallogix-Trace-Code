@@ -11,6 +11,9 @@ export class ServicoLeiturasOperacionais {
     loadPendingReadings,
     onScannerRefreshError = () => {},
     createEventId = () => globalThis.crypto?.randomUUID?.() || "",
+    guardarOperacaoOffline = null,
+    agendarEnvioPendencias = () => {},
+    temLeiturasNaFila = async () => false,
   }) {
     this.api = api;
     this.state = state;
@@ -23,6 +26,9 @@ export class ServicoLeiturasOperacionais {
     this.reloadPendingReadings = loadPendingReadings;
     this.createEventId = createEventId;
     this.onScannerRefreshError = onScannerRefreshError;
+    this.guardarOperacaoOffline = guardarOperacaoOffline;
+    this.agendarEnvioPendencias = agendarEnvioPendencias;
+    this.temLeiturasNaFila = temLeiturasNaFila;
   }
 
   async loadPendingReadings(page = this.state.pendingReadingsPage) {
@@ -68,6 +74,36 @@ export class ServicoLeiturasOperacionais {
     }
 
     const receivedAt = Number(scannerReceivedAtEpochMs) || Date.now();
+    const body = JSON.stringify({
+      carregamento_id: loadingId,
+      barcode,
+      scanner_received_at_epoch_ms: receivedAt,
+    });
+    // Modo leitor (PDV): o resultado do leitor é a saca e não há pulso que a
+    // conte depois. Falha de rede, timeout, 5xx e 429 esgotado não podem perder
+    // a leitura: ela vai para a fila offline durável (IndexedDB) com o MESMO
+    // X-Trace-Offline-ID do primeiro envio; o servidor deduplica o reenvio.
+    const leitorConta = this.state.scannerLinkMode === "leitor" && typeof this.guardarOperacaoOffline === "function";
+    const guardarNaFila = async (motivo) => {
+      const offlineId = await this.guardarOperacaoOffline({
+        url: "/api/leituras.php",
+        method: "POST",
+        body,
+        eventId: offlineEventId,
+      });
+      this.agendarEnvioPendencias();
+      return {
+        queued: true,
+        offline_id: offlineId,
+        offline_event_id: offlineEventId,
+        barcode,
+        motivo,
+      };
+    };
+    // Já há leitura esperando na fila: esta vai atrás, para manter a ordem das sacas.
+    if (leitorConta && await this.temLeiturasNaFila().catch(() => false)) {
+      return guardarNaFila("fila com leituras pendentes");
+    }
     // A passagem pode chegar ao servidor até ~1,5 s depois da detecção quando
     // um deadlock faz o Node-RED reenviá-la. Espere até 3 s contados da
     // captura, não do início do envio: uma captura que ficou na fila atrás de
@@ -79,18 +115,20 @@ export class ServicoLeiturasOperacionais {
     let transientRetryCount = 0;
     let rateLimitedRetryCount = 0;
     while (Number(this.state.loadingId) === loadingId) {
-      const response = await this.api.fetch("/api/leituras.php", {
-        method: "POST",
-        headers: {
-          ...this.jsonHeaders(),
-          "X-Trace-Offline-ID": offlineEventId,
-        },
-        body: JSON.stringify({
-          carregamento_id: loadingId,
-          barcode,
-          scanner_received_at_epoch_ms: receivedAt,
-        }),
-      });
+      let response;
+      try {
+        response = await this.api.fetch("/api/leituras.php", {
+          method: "POST",
+          headers: {
+            ...this.jsonHeaders(),
+            "X-Trace-Offline-ID": offlineEventId,
+          },
+          body,
+        });
+      } catch (error) {
+        if (leitorConta) return guardarNaFila(error?.message || "sem resposta do servidor");
+        throw error;
+      }
 
       if (response.status === 409) {
         const body = await response.clone().json().catch(() => ({}));
@@ -135,6 +173,9 @@ export class ServicoLeiturasOperacionais {
         }
       }
 
+      if (leitorConta && (response.status >= 500 || [408, 429].includes(response.status))) {
+        return guardarNaFila(`HTTP ${response.status}`);
+      }
       const result = await this.jsonResponse(response, "Não foi possível registrar a leitura do leitor.");
       if (Number(this.state.loadingId) === loadingId) {
         try {
@@ -145,6 +186,9 @@ export class ServicoLeiturasOperacionais {
       }
       return result.data;
     }
+    // A carga trocou durante as novas tentativas: no modo leitor a saca já
+    // passou e é desta carga, então segue pela fila em vez de sumir.
+    if (leitorConta) return guardarNaFila("carga trocada durante o envio");
     return null;
   }
 

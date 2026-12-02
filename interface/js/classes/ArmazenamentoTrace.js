@@ -1,17 +1,17 @@
-import { OfflineOperationBuffer, secureRandomId } from "./OfflineOperationBuffer.js?v=202612010001";
-import { ClienteApi, erroRespostaHttp } from "../api/ClienteApi.js?v=202612010001";
-import { ServicoSincronizacao } from "../servicos/ServicoSincronizacao.js?v=202612010001";
-import { ServicoDalas } from "../servicos/ServicoDalas.js?v=202612010001";
-import { ServicoObservabilidade } from "../servicos/ServicoObservabilidade.js?v=202612010001";
-import { ServicoCarregamentoAtivo } from "../servicos/ServicoCarregamentoAtivo.js?v=202612010001";
-import { ServicoComandosMaquina } from "../servicos/ServicoComandosMaquina.js?v=202612010001";
-import { ServicoLeiturasOperacionais } from "../servicos/ServicoLeiturasOperacionais.js?v=202612010001";
-import { logFrontend } from "../utilitarios/LogFrontend.js?v=202612010001";
-import { resolverComandoAtual } from "../funcoes/estado-comando.js?v=202612010001";
+import { OfflineOperationBuffer, secureRandomId } from "./OfflineOperationBuffer.js?v=202612020001";
+import { ClienteApi, erroRespostaHttp } from "../api/ClienteApi.js?v=202612020001";
+import { ServicoSincronizacao } from "../servicos/ServicoSincronizacao.js?v=202612020001";
+import { ServicoDalas } from "../servicos/ServicoDalas.js?v=202612020001";
+import { ServicoObservabilidade } from "../servicos/ServicoObservabilidade.js?v=202612020001";
+import { ServicoCarregamentoAtivo } from "../servicos/ServicoCarregamentoAtivo.js?v=202612020001";
+import { ServicoComandosMaquina } from "../servicos/ServicoComandosMaquina.js?v=202612020001";
+import { ServicoLeiturasOperacionais } from "../servicos/ServicoLeiturasOperacionais.js?v=202612020001";
+import { logFrontend } from "../utilitarios/LogFrontend.js?v=202612020001";
+import { resolverComandoAtual } from "../funcoes/estado-comando.js?v=202612020001";
 import {
   buscarTodasPaginas,
   validarCursorPaginacao as validarCursorPaginacaoApi,
-} from "../funcoes/paginacao-api.js?v=202612010001";
+} from "../funcoes/paginacao-api.js?v=202612020001";
 
 const LIMITE_IDADE_MONITORAMENTO_OPERACIONAL_MS = 6000;
 
@@ -118,6 +118,8 @@ export class ArmazenamentoTrace {
       pendingReadingsTotal: 0,
       pendingReadingsLoadingId: null,
       offlineQueueSize: 0,
+      // Modo de vínculo do leitor informado pelo servidor (GET /api/carregamentos.php).
+      scannerLinkMode: null,
     };
     this.csrfToken = "";
     this.api = new ClienteApi();
@@ -179,7 +181,27 @@ export class ArmazenamentoTrace {
       loadActiveLoading: (...args) => this.loadActiveLoading(...args),
       loadPendingReadings: (...args) => this.loadPendingReadings(...args),
       createEventId: secureRandomId,
+      guardarOperacaoOffline: (operation) => this.sincronizacao.guardarOperacaoOffline(operation),
+      agendarEnvioPendencias: () => this.agendarEnvioFilaOffline(),
+      temLeiturasNaFila: () => this.sincronizacao.temLeiturasNaFila(),
     });
+  }
+  /**
+   * Leitura guardada na fila offline (modo leitor): tenta enviar logo, em 2, 4,
+   * 8 e 16 s; depois o indicador de conexão segue tentando a cada 30 s.
+   */
+  agendarEnvioFilaOffline(atrasoMs = 2000) {
+    if (this.envioFilaOfflineTimer) return;
+    this.envioFilaOfflineTimer = setTimeout(async () => {
+      this.envioFilaOfflineTimer = null;
+      let fila = null;
+      try {
+        fila = await this.flushOfflineOperations();
+      } catch (error) {
+        logFrontend.aviso("fila.offline", error);
+      }
+      if ((!fila || fila.pending > 0) && atrasoMs < 16000) this.agendarEnvioFilaOffline(atrasoMs * 2);
+    }, atrasoMs);
   }
   navigate(page) {
     this.state.page = page;
@@ -211,7 +233,7 @@ export class ArmazenamentoTrace {
   obterServicoRomaneios() {
     return this.obterServicoSobDemanda(
       "servicoRomaneios",
-      () => import("../servicos/ServicoRomaneios.js?v=202612010001"),
+      () => import("../servicos/ServicoRomaneios.js?v=202612020001"),
       ({ ServicoRomaneios }) => new ServicoRomaneios({
         api: this.api,
         state: this.state,
@@ -225,7 +247,7 @@ export class ArmazenamentoTrace {
   obterServicoCatalogoProdutos() {
     return this.obterServicoSobDemanda(
       "servicoCatalogoProdutos",
-      () => import("../servicos/ServicoCatalogoProdutos.js?v=202612010001"),
+      () => import("../servicos/ServicoCatalogoProdutos.js?v=202612020001"),
       ({ ServicoCatalogoProdutos }) => new ServicoCatalogoProdutos({
         api: this.api,
         state: this.state,
@@ -238,7 +260,7 @@ export class ArmazenamentoTrace {
   obterServicoAdministracaoContas() {
     return this.obterServicoSobDemanda(
       "servicoAdministracaoContas",
-      () => import("../servicos/ServicoAdministracaoContas.js?v=202612010001"),
+      () => import("../servicos/ServicoAdministracaoContas.js?v=202612020001"),
       ({ ServicoAdministracaoContas }) => new ServicoAdministracaoContas({
         api: this.api,
         state: this.state,
@@ -252,7 +274,7 @@ export class ArmazenamentoTrace {
   obterServicoInstalacoesIndustriais() {
     return this.obterServicoSobDemanda(
       "servicoInstalacoesIndustriais",
-      () => import("../servicos/ServicoInstalacoesIndustriais.js?v=202612010001"),
+      () => import("../servicos/ServicoInstalacoesIndustriais.js?v=202612020001"),
       ({ ServicoInstalacoesIndustriais }) => new ServicoInstalacoesIndustriais({
         api: this.api,
         state: this.state,
@@ -265,7 +287,7 @@ export class ArmazenamentoTrace {
   obterServicoAcoesDala() {
     return this.obterServicoSobDemanda(
       "servicoAcoesDala",
-      () => import("../servicos/ServicoAcoesDala.js?v=202612010001"),
+      () => import("../servicos/ServicoAcoesDala.js?v=202612020001"),
       ({ ServicoAcoesDala }) => new ServicoAcoesDala({
         api: this.api,
         state: this.state,

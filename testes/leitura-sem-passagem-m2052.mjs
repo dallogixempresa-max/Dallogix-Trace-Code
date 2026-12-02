@@ -205,7 +205,7 @@ test("tela: outros erros de leitura continuam avisando o operador", async () => 
 
 test("o visor mantém a leitura sem passagem até chegar leitura nova do servidor", () => {
   assert.match(activeLoading, /const newServerReading = selectionChanged \|\| serverScannerReadAt !== this\.lastServerScannerReadAt/);
-  assert.match(activeLoading, /\["RECEBIDO", "SEM_PASSAGEM", "AGUARDANDO_PASSAGEM"\]\.includes\(this\.state\.latestScannerReading\?\.result\)/);
+  assert.match(activeLoading, /\["RECEBIDO", "SEM_PASSAGEM", "AGUARDANDO_PASSAGEM", "GUARDADA"\]\.includes\(this\.state\.latestScannerReading\?\.result\)/);
   assert.match(activeLoading, /if \(newServerReading \|\| !localPendingReading\)/);
 });
 

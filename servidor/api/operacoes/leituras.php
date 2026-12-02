@@ -6,6 +6,7 @@ require_once __DIR__ . "/../../configuracao/bootstrap.php";
 require_once __DIR__ . "/temporizacao_leitor.php";
 require_once __DIR__ . "/vinculo_leitor.php";
 require_once __DIR__ . "/meta_carregamento.php";
+require_once __DIR__ . "/modo_leitor.php";
 require_once __DIR__ . "/../../src/Aplicacao/ClassificadorLeitura.php";
 require_once __DIR__ . "/../../src/Aplicacao/ValidadorCodigoBarras.php";
 require_once __DIR__ . "/../../src/Aplicacao/SolicitacaoLeitura.php";
@@ -95,7 +96,8 @@ $wrongProductStop = null;
 $pdo->beginTransaction();
 try {
 $loadingStatement = $pdo->prepare(
-    'SELECT c.id, c.state, c.stop_reason, c.operator_alert, c.romaneio_id, c.truck_id, c.equipment_id, c.leituras_validas
+    'SELECT c.id, c.state, c.stop_reason, c.operator_alert, c.romaneio_id, c.truck_id, c.equipment_id, c.leituras_validas,
+            c.finished_at
      FROM carregamentos c
      WHERE c.id = :id AND c.company_id = :company_id
        AND EXISTS (SELECT 1 FROM romaneios rm WHERE rm.id = c.romaneio_id AND rm.status <> \'CANCELADO\')
@@ -171,20 +173,48 @@ if (!in_array($loading["state"], ["CARREGANDO", "FINALIZANDO", "PAUSADO", "FINAL
 // Modo "leitor" (PDV de mercado): cada resultado do leitor é uma saca. O código
 // soma 1 com o produto; o ERROR soma 1 como SEM_LEITURA (foto e ocorrência). A
 // passagem é criada aqui, no horário da captura; o pulso M2052 do CLP fica só
-// como conferência (sensor_eventos.php grava sem contar). Sem tempo no software:
-// o leitor é configurado para um resultado por saca (sem repique).
+// como conferência (sensor_eventos.php grava em pulsos_conferencia). Sem tempo
+// no software: o leitor é configurado para um resultado por saca (sem repique).
+// Decide pela hora da captura, não pelo estado atual: com a carga PAUSADO e a
+// parada ainda não confirmada (meta ou produto incorreto, esteira andando) a
+// saca passou e é registrada (depois da meta vira excesso). Só a captura dentro
+// de uma pausa já confirmada, ou depois do fim da carga, vai para "Leituras sem
+// passagem" (ESTEIRA_PARADA), sem contar. Nada some.
 $readerCountsMode = trace_scanner_link_mode() === "leitor" && ($barcode !== "" || $noRead);
+if ($readerCountsMode && trace_reader_capture_while_stopped($pdo, (int) $loadingId, $loading, $scannerObservedAtMs)) {
+    $stoppedCapture = trace_reader_register_stopped_capture(
+        $pdo,
+        (int) $usuarioAtor["company_id"],
+        (int) $loadingId,
+        $barcode,
+        $noRead,
+        $scannerObservedAtMs,
+        isset($usuarioAtor["id"]) ? (int) $usuarioAtor["id"] : null,
+        $offlineEventId,
+    );
+    $pdo->commit();
+    responder_json([
+        "data" => [
+            "id" => $stoppedCapture["id"],
+            "result" => "ESTEIRA_PARADA",
+            "sem_passagem" => true,
+            "motivo" => "ESTEIRA_PARADA",
+            "barcode" => $barcode !== "" ? $barcode : null,
+            "duplicate" => $stoppedCapture["duplicate"],
+            "reader_counts" => true,
+            "retry" => false,
+            "final" => true,
+            "load_status" => in_array($loading["state"], ["FINALIZANDO", "FINALIZADO"], true)
+                ? "COMPLETO" : "EM_ANDAMENTO",
+        ],
+    ], $stoppedCapture["duplicate"] ? 200 : 201);
+}
 if ($readerCountsMode) {
-    if (!in_array($loading["state"], ["CARREGANDO", "FINALIZANDO"], true)) {
-        $pdo->rollBack();
-        responder_json(
-            ["error" => "A esteira está parada; só é aceita a leitura que corresponde a uma passagem já detectada pelo sensor."],
-            409,
-        );
-    }
     $readerEventUuid = trace_uuid_v4();
     $readerEventAtMs = $scannerObservedAtMs;
-    $readerCounts = !\App\Aplicacao\ServicoPausasCarregamento::estaNaPausa($pdo, (int) $loadingId, $readerEventAtMs);
+    // Captura fora de pausa confirmada (a pausa foi tratada acima): a passagem
+    // conta; a posição física decide o excesso e o produto decide a divergência.
+    $readerCounts = true;
     $pdo->prepare(
         "INSERT INTO eventos_sensor
             (carregamento_id, equipment_id, event_uuid, detected_at, device_detected_at,
@@ -417,32 +447,13 @@ if ($sensorEventId && $loadingPlannedQuantity > 0) {
             ? trace_sql_datetime_to_epoch_ms((string) $sensorEvent["device_detected_at"])
             : (int) $sensorEvent["server_detected_at_epoch_ms"];
     }
-    $sensorPosition = $pdo->prepare(
-        "SELECT COUNT(*) FROM eventos_sensor
-         WHERE carregamento_id = :loading_id AND equipment_id = :equipment_id
-           AND conta_na_meta = 1"
-        // leitura_antes_do_pulso: pulso ainda sem resultado (talvez extra) não
-        // ocupa posição; só os que já fecharam um resultado e este próprio pulso.
-        . (trace_scanner_link_mode() === "leitura_antes_do_pulso"
-            ? " AND (id = :claimed_sensor_event_id OR EXISTS (
-                 SELECT 1 FROM leituras lp WHERE lp.sensor_event_id = eventos_sensor.id AND lp.conta_na_meta = 1))"
-            : "")
-        . " AND (
-             (event_at_epoch_ms IS NULL AND id <= :legacy_sensor_event_id)
-             OR event_at_epoch_ms < :event_at_before
-             OR (event_at_epoch_ms = :event_at_equal AND id <= :sensor_event_id)
-           )",
+    $physicalEventPosition = trace_loading_physical_position(
+        $pdo,
+        (int) $loadingId,
+        (int) $loading["equipment_id"],
+        (int) $sensorEventId,
+        $sensorEventAtEpochMs,
     );
-    $sensorPosition->execute([
-        "loading_id" => $loadingId,
-        "equipment_id" => $loading["equipment_id"],
-        "legacy_sensor_event_id" => $sensorEventId,
-        "event_at_before" => $sensorEventAtEpochMs,
-        "event_at_equal" => $sensorEventAtEpochMs,
-        "sensor_event_id" => $sensorEventId,
-        ...(trace_scanner_link_mode() === "leitura_antes_do_pulso" ? ["claimed_sensor_event_id" => $sensorEventId] : []),
-    ]);
-    $physicalEventPosition = (int) $sensorPosition->fetchColumn();
     $physicalExcess = $physicalEventPosition > $loadingPlannedQuantity;
 }
 $classification = (new ClassificadorLeitura())->classificar(
@@ -774,9 +785,12 @@ $stopDetails = $wrongProductStop;
 // leitura_antes_do_pulso: o pulso só passa a contar quando este resultado se
 // liga a ele, então o fim de carga e a parada da meta são avaliados aqui (no
 // registro do pulso a contagem ignora pulsos ainda sem resultado).
+// Modo leitor: a saca é este resultado. Também a saca excedente (não conta)
+// avalia a meta, como o pulso fazia no modo antigo: se a esteira ainda estiver
+// andando com a meta atingida, a parada é pedida na hora.
 $goalCheck = null;
-if ($sensorEventId && $errorUpgrade === null && $countsTowardPlan && $wrongProductStop === null
-    && in_array(trace_scanner_link_mode(), ["leitura_antes_do_pulso", "leitor"], true)) {
+if ($sensorEventId && $errorUpgrade === null && $wrongProductStop === null
+    && (($countsTowardPlan && trace_scanner_link_mode() === "leitura_antes_do_pulso") || $readerCountsMode)) {
     $goalEventAtMs = (int) ($sensorEvent["event_at_epoch_ms"] ?? 0);
     if ($goalEventAtMs < 1) {
         $goalEventAtMs = $sensorEvent["device_detected_at"] !== null
@@ -789,13 +803,17 @@ if ($sensorEventId && $errorUpgrade === null && $countsTowardPlan && $wrongProdu
         $loading,
         (int) $loadingId,
         (int) $loading["equipment_id"],
-        true,
+        $countsTowardPlan,
         $goalEventAtMs,
     );
     if ($goalCheck["target_stop"] !== null) {
         $stopDetails = $goalCheck["target_stop"];
     }
 }
+// Modo leitor: saca lida depois de completar a quantidade prevista (a parada da
+// meta já foi pedida, mas a esteira ainda não tinha parado). Fica registrada
+// como excesso, fora da meta, e o operador é avisado para retirá-la.
+$readerExcess = $readerCountsMode && $physicalExcess;
 $pdo->commit();
 // Parada pedida agora (meta ou produto incorreto): o Node-RED busca o comando na
 // hora, em vez de esperar a próxima consulta (até 2 s, uma saca na esteira).
@@ -817,7 +835,8 @@ responder_json(
             "occurrence_id" => $occurrenceId,
             "evidence_status" => $evidenceStatus,
             "load_status" => $loadStatus,
-            "excesso" => false,
+            "excesso" => $readerExcess,
+            "reader_counts" => $readerCountsMode,
             "replaced_error" => $errorUpgradeDetails !== null,
             "product_quota_reached" => $productQuotaReached,
             "stop_reason" => $stopDetails["stop_reason"] ?? $loading["stop_reason"] ?? null,
@@ -826,6 +845,9 @@ responder_json(
             "operator_alert" => $barcodeUnmatched
                 ? "Código válido não cadastrado no catálogo. A esteira foi pausada para conferência; o saco não foi contado na quantidade prevista."
                 : ($wrongProductStop["operator_alert"]
+                    ?? ($readerExcess
+                        ? "Saca além da quantidade prevista: registrada como excesso e não contada. Retire a saca do caminhão e confirme a parada."
+                        : null)
                     ?? ($goalCheck["target_stop"]["operator_alert"] ?? null)
                     ?? ($goalCheck["near_end_warning"] ?? null)
                     ?? ($loading["operator_alert"] ?? null)),

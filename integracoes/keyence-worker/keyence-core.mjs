@@ -46,6 +46,19 @@ export function nextUnreservedSensorEventId(pendingEventIds, reservedEventIds = 
   return null;
 }
 
+/**
+ * Para onde vai o resultado do leitor. No modo "leitor" (PDV, STATUS devolve
+ * reader_counts) o resultado é a própria saca: vai na hora, sem pulso M2052 e
+ * sem reserva (o Trace cria a passagem). Nos outros modos, espera a próxima
+ * passagem pendente ainda não reservada.
+ */
+export function scanTargetFor(loading, reservedEventIds = new Set()) {
+  if (!loading) return { ready: false, sensorEventId: null };
+  if (loading.readerCounts === true) return { ready: true, sensorEventId: null };
+  const sensorEventId = nextUnreservedSensorEventId(loading.sensorEventIds, reservedEventIds);
+  return { ready: sensorEventId !== null, sensorEventId };
+}
+
 export function isAllowedSourceAddress(remoteAddress, allowedAddresses) {
   const normalize = (address) => String(address ?? "").replace(/^::ffff:/, "");
   const remote = normalize(remoteAddress);

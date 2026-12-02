@@ -88,7 +88,10 @@ if ($action === "STATUS") {
     ]);
     $loadingId = (int) ($active->fetchColumn() ?: 0);
     $pendingSensorEventIds = [];
-    if ($loadingId > 0) {
+    // Modo "leitor" (PDV): o resultado do leitor é a saca e não espera pulso
+    // M2052; o worker envia direto, sem passagem (leituras.php cria a passagem).
+    $readerCounts = trace_scanner_link_mode() === "leitor";
+    if ($loadingId > 0 && !$readerCounts) {
         $match = trace_scanner_event_match(
             $pdo,
             $loadingId,
@@ -104,6 +107,7 @@ if ($action === "STATUS") {
         "active_loading_id" => $loadingId ?: null,
         "pending_sensor_event_id" => $pendingSensorEventIds[0] ?? null,
         "pending_sensor_event_ids" => $pendingSensorEventIds,
+        "reader_counts" => $readerCounts,
     ]]);
 }
 

@@ -1,5 +1,5 @@
-import { exigirRespostaHttp } from "../api/ClienteApi.js?v=202612010001";
-import { logFrontend } from "../utilitarios/LogFrontend.js?v=202612010001";
+import { exigirRespostaHttp } from "../api/ClienteApi.js?v=202612020001";
+import { logFrontend } from "../utilitarios/LogFrontend.js?v=202612020001";
 
 const LIMITE_QUADRO_EVENTO = 256 * 1024;
 const LIMITE_DADOS_EVENTO = 128 * 1024;
@@ -37,6 +37,18 @@ export class ServicoSincronizacao {
     return ["POST", "PUT", "PATCH"].includes(method) &&
       ENDPOINTS_COM_FILA_OFFLINE.some((path) => url.startsWith(path)) &&
       typeof options.body === "string";
+  }
+
+  /** Guarda uma operação na fila offline durável com o identificador já usado no envio. */
+  async guardarOperacaoOffline({ url, method = "POST", body, eventId }) {
+    const id = await this.offlineBuffer.enqueue({ url, method, headers: {}, body, eventId });
+    this.onOfflineQueueChanged?.((await this.offlineBuffer.all()).length);
+    return id;
+  }
+
+  /** Há leitura do leitor ainda pendente na fila (as recusadas, em ERRO, não contam). */
+  async temLeiturasNaFila() {
+    return (await this.offlineBuffer.pending()).some((item) => String(item.url || "").startsWith("/api/leituras.php"));
   }
 
   async requestWithOfflineQueue(url, options = {}) {

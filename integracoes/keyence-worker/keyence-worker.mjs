@@ -6,7 +6,7 @@ import { link, mkdir, readFile, readdir, rename, unlink, writeFile } from "node:
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { createFtpReceiver } from "./ftp-receiver.mjs";
-import { isAllowedSourceAddress, isKeyenceNoReadFrame, loadPendingImagePages, matchFailurePhotoInOrder, matchUniquePendingImage, nextUnreservedSensorEventId, parseBarcodeFrame, parseLinuxDefaultGateway, scanEventId, sha256 } from "./keyence-core.mjs";
+import { isAllowedSourceAddress, isKeyenceNoReadFrame, loadPendingImagePages, matchFailurePhotoInOrder, matchUniquePendingImage, parseBarcodeFrame, parseLinuxDefaultGateway, scanEventId, scanTargetFor, sha256 } from "./keyence-core.mjs";
 import { importArchivedImages, readRecoveryImage, scanArchiveForRecovery } from "./image-archive.mjs";
 
 const SERVICE_NAME = "keyence-worker";
@@ -152,6 +152,7 @@ async function refreshActiveLoading(scannerObservedAtEpochMs = null, timeoutMs =
     ? {
       id: Number(data.active_loading_id),
       sensorEventIds: pendingSensorEventIds,
+      readerCounts: data.reader_counts === true,
     }
     : null;
   activeLoadingCheckedAt = Date.now();
@@ -187,6 +188,7 @@ async function queueBarcode(rawFrame, receivedAtMs = Date.now()) {
   readerLastReadAtMs = receivedAtMs;
   let loading = null;
   let sensorEventId = null;
+  let readyToSend = false;
   let lastAssociationError = "";
   // Sem resposta do Trace, continue tentando enquanto a passagem ainda pode
   // estar aberta no servidor; com resposta, espere só a chegada do sensor.
@@ -196,21 +198,29 @@ async function queueBarcode(rawFrame, receivedAtMs = Date.now()) {
     try {
       loading = await refreshActiveLoading(receivedAtMs, 1500);
       lastAssociationError = "";
-      sensorEventId = loading
-        ? nextUnreservedSensorEventId(loading.sensorEventIds, reservedSensorEventIds)
-        : null;
-      if (!loading || sensorEventId || Date.now() >= associationDeadline) break;
+      // Modo leitor: o resultado é a saca e vai sem esperar pulso (sensor_event_id nulo).
+      ({ ready: readyToSend, sensorEventId } = scanTargetFor(loading, reservedSensorEventIds));
+      if (!loading || readyToSend || Date.now() >= associationDeadline) break;
       await new Promise((resolve) => setTimeout(resolve, Math.max(0, Math.min(100, associationDeadline - Date.now()))));
     } catch (error) {
       setError(error);
       lastAssociationError = lastError;
+      // Modo leitor: sem resposta do Trace, a leitura vai para a fila local em
+      // disco da última carga conhecida e é reenviada com o mesmo identificador.
+      if (activeLoading?.readerCounts === true) {
+        loading = activeLoading;
+        sensorEventId = null;
+        readyToSend = true;
+        break;
+      }
       loading = null;
       sensorEventId = null;
+      readyToSend = false;
       if (Date.now() >= unavailableDeadline) break;
       await new Promise((resolve) => setTimeout(resolve, Math.max(0, Math.min(250, unavailableDeadline - Date.now()))));
     }
   }
-  if (!loading || !sensorEventId) {
+  if (!loading || !readyToSend) {
     const reason = lastAssociationError
       ? "Trace indisponível durante a associação"
       : !loading ? "sem carregamento ativo" : "sem passagem disponível";
@@ -246,7 +256,7 @@ async function queueBarcode(rawFrame, receivedAtMs = Date.now()) {
   const temporary = `${file}.tmp`;
   await writeFile(temporary, JSON.stringify(event), { flag: "wx", mode: 0o600 });
   await rename(temporary, file);
-  reservedSensorEventIds.add(sensorEventId);
+  if (sensorEventId) reservedSensorEventIds.add(sensorEventId);
   log("info", "Código recebido do Keyence e enfileirado para o Trace.", {
     loading_id: event.loading_id,
     sensor_event_id: event.sensor_event_id,

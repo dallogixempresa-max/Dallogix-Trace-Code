@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
 require_once __DIR__ . "/../operacoes/temporizacao_leitor.php";
+require_once __DIR__ . "/../operacoes/modo_leitor.php";
 require_once __DIR__ . "/../../src/Aplicacao/RelatorioAuditoriaPdf.php";
 require_once __DIR__ . "/../../src/Aplicacao/FontesEvidenciasRelatorio.php";
 require_once __DIR__ . "/../../src/Aplicacao/ConferidorEvidenciasRelatorio.php";
@@ -996,6 +997,14 @@ $report->escreverParagrafo(
     "Scanner: {$scannerReadings} leitura(s) com código na carga · " .
     "Excesso com foto: {$excessImages} de {$excesses} passagem(ns).",
 );
+// Modo leitor (PDV): cada resultado do leitor é uma saca e o pulso M2052 é só
+// conferência (pulsos_conferencia). A linha compara os dois totais; não entra
+// em nenhum cartão, falha ou foto. Sacas do leitor inclui excesso e divergência.
+$conferencePulses = $loadIds !== [] ? trace_reader_conference_pulse_count($pdo, $loadIds) : null;
+if ($conferencePulses !== null && ($conferencePulses > 0 || trace_scanner_link_mode() === "leitor")) {
+    $readerBags = count($passages ?? []);
+    $report->escreverParagrafo("Pulsos do CLP (conferência): {$conferencePulses} · Sacas do leitor: {$readerBags}");
+}
 $report->escreverTitulo("Falhas de leitura do código de barras");
 if ($noReadRows === []) {
     $report->escreverParagrafo("Nenhuma falha sem leitura foi registrada nesta operação.");

@@ -462,10 +462,24 @@ Ligue com `TRACE_SCANNER_LINK_MODE=leitor`.
 - Cada resultado do leitor é uma saca, na hora, sem esperar pulso e sem tempo
   no software: código lido soma 1 com o produto (VALIDO ou PRODUTO_INCORRETO);
   `ERROR` soma 1 como `SEM_LEITURA`, com foto e ocorrência.
-- A meta, a parada no fim e o excesso usam essas sacas.
-- O pulso M2052 continua sendo gravado só para conferência: não conta, não vai
-  para a meta do Central e não vira falha nem pede foto.
-- Com a esteira parada (carga pausada), o resultado vai para "Leituras sem
-  passagem" (`ESTEIRA_PARADA`) e não conta.
+- A meta, a parada no fim e o excesso usam essas sacas. A parada da meta é
+  entregue ao CLP na hora (sem `TRACE_GOAL_STOP_DELAY_MS`): a saca N já foi lida.
+- O pulso M2052 é só conferência: não entra em `eventos_sensor`, fica em
+  `pulsos_conferencia` (migração 087). Não conta, não aparece no visor, não vira
+  falha nem pede foto, não limita a janela de foto do arquivo Keyence e não vai
+  para o Central. O relatório de auditoria mostra a linha
+  "Pulsos do CLP (conferência): X · Sacas do leitor: Y".
+- O resultado decide pela hora da captura, não pelo estado atual da carga:
+  - carga `PAUSADO` com a parada ainda não confirmada pelo CLP (meta ou produto
+    incorreto pedidos, esteira andando) ou `FINALIZANDO`: a saca passou e é
+    registrada. Depois da meta ela fica como excesso (fora da meta, com aviso na
+    tela para retirar a saca); a esteira é parada na hora se ainda estiver
+    andando;
+  - captura dentro de uma pausa já confirmada pelo CLP, ou depois do fim da
+    carga: vai para "Leituras sem passagem" (`ESTEIRA_PARADA`) e não conta.
+- Falha de rede, timeout, 5xx ou 429 esgotado não perdem a leitura: a tela a
+  guarda na fila offline do navegador (IndexedDB) e reenvia com o mesmo
+  `X-Trace-Offline-ID` (o servidor deduplica). O keyence-worker (TCP) envia
+  direto, sem esperar pulso, e usa a fila em disco dele.
 - **Requisito:** o leitor precisa mandar **um resultado por saca** (sem
   repique). ERROR seguido de código para o mesmo saco conta 2.

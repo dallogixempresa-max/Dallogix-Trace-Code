@@ -7,6 +7,7 @@ require_once __DIR__ . "/../../configuracao/bootstrap.php";
 require_once __DIR__ . "/temporizacao_leitor.php";
 require_once __DIR__ . "/vinculo_leitor.php";
 require_once __DIR__ . "/meta_carregamento.php";
+require_once __DIR__ . "/modo_leitor.php";
 require_once __DIR__ . "/../../src/Aplicacao/ServicoComandoClp.php";
 require_once __DIR__ . "/../../src/Aplicacao/ServicoPausasCarregamento.php";
 
@@ -93,7 +94,10 @@ if ($action === "FINALIZE_EXPIRED") {
             // resultado do leitor (código ou ERROR) que chegou antes dele. Pulso
             // que ninguém reclamou é "pulso extra" do CLP: fica registrado para
             // auditoria, não conta na meta, não vira falha e não pede foto.
-            // No modo "leitor" todo pulso é só conferência: mesmo tratamento.
+            // Modo "leitor": o pulso nem entra em eventos_sensor (vai para
+            // pulsos_conferencia) e a passagem do leitor já nasce com a leitura.
+            // Aqui só chega passagem gravada antes da troca de modo: mesmo
+            // tratamento, sem contar, sem falha e sem foto.
             if (in_array(trace_scanner_link_mode(), ["leitura_antes_do_pulso", "leitor"], true)) {
                 $pdo->prepare(
                     "UPDATE eventos_sensor SET conta_na_meta_origem = 0, conta_na_meta = 0
@@ -409,9 +413,37 @@ try {
     $modbusPassageFromMs = $deviceDetectedAt !== null && $detectedAtEpochMs !== null
         ? trace_modbus_passage_from_ms($payload["modbus_passage_from_epoch_ms"] ?? null, $eventAtEpochMs)
         : null;
-    // Modo "leitor": a saca é o resultado do leitor (leituras.php); o pulso M2052
-    // fica gravado só para conferência e não conta na meta nem no Central.
-    $countsTowardPlan = trace_scanner_link_mode() !== "leitor" && !ServicoPausasCarregamento::estaNaPausa(
+    // Modo "leitor" (PDV): a saca é o resultado do leitor (leituras.php). O pulso
+    // M2052 é só conferência: não entra em eventos_sensor, então não vira
+    // passagem, SEM_LEITURA, foto, janela de foto, "última leitura" do visor nem
+    // evento para o Central. Fica em pulsos_conferencia para o relatório
+    // comparar pulsos x sacas. Sem meta e sem parada aqui: quem conta é o leitor.
+    if (trace_scanner_link_mode() === "leitor") {
+        $conferenceRecorded = trace_reader_conference_pulse_record(
+            $pdo,
+            (int) $loadingId,
+            (int) $equipmentId,
+            $eventUuid,
+            $eventAtEpochMs,
+            $counterPassage ? "COUNTER" : null,
+            $debounceMs,
+        );
+        $pdo->commit();
+        json_response(
+            [
+                "data" => [
+                    "id" => null,
+                    "duplicate" => !$conferenceRecorded,
+                    "conference_only" => true,
+                    "counted_toward_plan" => false,
+                    "image_action" => "NENHUMA",
+                    "scanner_correlated" => false,
+                ],
+            ],
+            $conferenceRecorded ? 201 : 200,
+        );
+    }
+    $countsTowardPlan = !ServicoPausasCarregamento::estaNaPausa(
         $pdo,
         (int) $loadingId,
         $eventAtEpochMs,

@@ -31,6 +31,47 @@ function trace_loading_detected_bags(PDO $pdo, int $loadingId, int $equipmentId)
 }
 
 /**
+ * Posição física da passagem entre as que contam na meta, pela hora da captura
+ * (conserva a posição quando eventos pré-pausa chegam depois de eventos já
+ * sincronizados). Acima da quantidade prevista é excesso. No modo leitor as
+ * passagens são os resultados do leitor; o pulso M2052 não entra em eventos_sensor.
+ */
+function trace_loading_physical_position(
+    PDO $pdo,
+    int $loadingId,
+    int $equipmentId,
+    int $sensorEventId,
+    int $sensorEventAtEpochMs,
+): int {
+    $sensorPosition = $pdo->prepare(
+        "SELECT COUNT(*) FROM eventos_sensor
+         WHERE carregamento_id = :loading_id AND equipment_id = :equipment_id
+           AND conta_na_meta = 1"
+        // leitura_antes_do_pulso: pulso ainda sem resultado (talvez extra) não
+        // ocupa posição; só os que já fecharam um resultado e este próprio pulso.
+        . (trace_scanner_link_mode() === "leitura_antes_do_pulso"
+            ? " AND (id = :claimed_sensor_event_id OR EXISTS (
+                 SELECT 1 FROM leituras lp WHERE lp.sensor_event_id = eventos_sensor.id AND lp.conta_na_meta = 1))"
+            : "")
+        . " AND (
+             (event_at_epoch_ms IS NULL AND id <= :legacy_sensor_event_id)
+             OR event_at_epoch_ms < :event_at_before
+             OR (event_at_epoch_ms = :event_at_equal AND id <= :sensor_event_id)
+           )",
+    );
+    $sensorPosition->execute([
+        "loading_id" => $loadingId,
+        "equipment_id" => $equipmentId,
+        "legacy_sensor_event_id" => $sensorEventId,
+        "event_at_before" => $sensorEventAtEpochMs,
+        "event_at_equal" => $sensorEventAtEpochMs,
+        "sensor_event_id" => $sensorEventId,
+        ...(trace_scanner_link_mode() === "leitura_antes_do_pulso" ? ["claimed_sensor_event_id" => $sensorEventId] : []),
+    ]);
+    return (int) $sensorPosition->fetchColumn();
+}
+
+/**
  * Aviso de fim de carga e parada ao atingir a meta do romaneio. Chamada quando
  * uma passagem entra (modo sequencial) ou quando um resultado do leitor se liga
  * ao pulso (modo leitura_antes_do_pulso).

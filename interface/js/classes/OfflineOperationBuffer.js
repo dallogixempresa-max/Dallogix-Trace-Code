@@ -1,12 +1,21 @@
-import { agora } from "../funcoes/relogio.js?v=202612010001";
-import { ClienteApi } from "../api/ClienteApi.js?v=202612010001";
-import { logFrontend } from "../utilitarios/LogFrontend.js?v=202612010001";
+import { agora } from "../funcoes/relogio.js?v=202612020001";
+import { ClienteApi } from "../api/ClienteApi.js?v=202612020001";
+import { logFrontend } from "../utilitarios/LogFrontend.js?v=202612020001";
 
 export const MAX_OFFLINE_OPERATIONS_PER_OWNER = 20;
+// Modo leitor: cada leitura é uma saca; uma queda de rede longa pode juntar
+// centenas. O limite das leituras é maior que o das demais operações.
+export const MAX_OFFLINE_READINGS_PER_OWNER = 5000;
+
+function limiteDaOperacao(url) {
+  return String(url || "").startsWith("/api/leituras.php")
+    ? MAX_OFFLINE_READINGS_PER_OWNER
+    : MAX_OFFLINE_OPERATIONS_PER_OWNER;
+}
 
 class OfflineQueueLimitError extends Error {
-  constructor() {
-    super(`A fila offline atingiu ${MAX_OFFLINE_OPERATIONS_PER_OWNER} operações. Aguarde o envio das pendências antes de tentar novamente.`);
+  constructor(limite = MAX_OFFLINE_OPERATIONS_PER_OWNER) {
+    super(`A fila offline atingiu ${limite} operações. Aguarde o envio das pendências antes de tentar novamente.`);
     this.name = "OfflineQueueLimitError";
     this.code = "OFFLINE_QUEUE_LIMIT";
   }
@@ -64,10 +73,10 @@ export class OfflineOperationBuffer {
     );
   }
 
-  exigirEspacoNaMemoria() {
+  exigirEspacoNaMemoria(limite = MAX_OFFLINE_OPERATIONS_PER_OWNER) {
     const quantidade = this.memory.filter((item) => item.owner === this.owner).length;
-    if (quantidade >= MAX_OFFLINE_OPERATIONS_PER_OWNER) {
-      throw new OfflineQueueLimitError();
+    if (quantidade >= limite) {
+      throw new OfflineQueueLimitError(limite);
     }
   }
 
@@ -128,10 +137,11 @@ export class OfflineOperationBuffer {
       body: operation.body || null,
       createdAt: agora().toISOString(),
     };
+    const limite = limiteDaOperacao(operation.url);
     try {
       const database = await this.open();
       if (!database) {
-        this.exigirEspacoNaMemoria();
+        this.exigirEspacoNaMemoria(limite);
         this.reportarArmazenamentoVolatil();
         record.id = secureRandomId();
         this.memory.push(record);
@@ -152,7 +162,7 @@ export class OfflineOperationBuffer {
             ? request.result.filter((item) => item.owner === this.owner).length
             : Number(request.result) || 0;
           const quantidadeTotal = quantidade + this.memory.filter((item) => item.owner === this.owner).length;
-          if (quantidadeTotal >= MAX_OFFLINE_OPERATIONS_PER_OWNER) {
+          if (quantidadeTotal >= limite) {
             limiteAtingido = true;
             transaction.abort();
             return;
@@ -164,16 +174,16 @@ export class OfflineOperationBuffer {
         request.onerror = () => reject(request.error || new Error("Não foi possível verificar o espaço da fila offline."));
         transaction.oncomplete = () => resolve(id);
         transaction.onerror = () => reject(limiteAtingido
-          ? new OfflineQueueLimitError()
+          ? new OfflineQueueLimitError(limite)
           : transaction.error || new Error("A transação da fila offline falhou."));
         transaction.onabort = () => reject(limiteAtingido
-          ? new OfflineQueueLimitError()
+          ? new OfflineQueueLimitError(limite)
           : transaction.error || new Error("A transação da fila offline foi cancelada."));
       });
     } catch (error) {
       if (error?.code === "OFFLINE_QUEUE_LIMIT") throw error;
       this.reportarFalha("gravar", error);
-      this.exigirEspacoNaMemoria();
+      this.exigirEspacoNaMemoria(limite);
       record.id = secureRandomId();
       this.memory.push(record);
       return record.id;
@@ -357,7 +367,9 @@ export class OfflineOperationBuffer {
           if (response.ok) {
             await this.remove(operation.id);
             sent += 1;
-          } else if (response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status)) {
+          } else if (response.status >= 400 && response.status < 500 && ![401, 408, 419, 429].includes(response.status)) {
+            // 401/419 (sessão ou CSRF vencidos) não são recusa da operação: ela
+            // continua pendente e vai quando a sessão for renovada.
             await this.update(operation.id, {
               status: "ERRO",
               attempts: Number(operation.attempts || 0) + 1,
