@@ -7,7 +7,9 @@ const flow = JSON.parse(await readFile(new URL("../integracoes/node-red/trace-cl
 const byId = (id) => flow.find((node) => node.id === id);
 const modbusResultNode = byId("modbus-result");
 const retryNode = byId("sensor-event-retry");
-const eventApi = await readFile(new URL("../servidor/api/operacoes/sensor_eventos.php", import.meta.url), "utf8");
+const eventApi = await readFile(new URL("../servidor/api/operacoes/sensor_eventos.php", import.meta.url), "utf8")
+  // A meta foi para meta_carregamento.php (usada pelo pulso e pela leitura).
+  + await readFile(new URL("../servidor/api/operacoes/meta_carregamento.php", import.meta.url), "utf8");
 const gatewayApi = await readFile(new URL("../servidor/api/dalas/plc_gateway.php", import.meta.url), "utf8");
 const gatewayService = await readFile(new URL("../servidor/src/Aplicacao/ServicoGatewayClp.php", import.meta.url), "utf8");
 

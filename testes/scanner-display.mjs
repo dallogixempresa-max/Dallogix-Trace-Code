@@ -13,7 +13,9 @@ const monitoringRepository = await readFile(new URL("../servidor/src/Persistenci
 const application = await readFile(new URL("../interface/js/aplicacao.js", import.meta.url), "utf8");
 const keyenceWorkerApi = await readFile(new URL("../servidor/api/keyence_worker.php", import.meta.url), "utf8");
 const equipmentGatewayApi = await readFile(new URL("../servidor/api/dalas/equipamentos_gateway.php", import.meta.url), "utf8");
-const sensorEventsApi = await readFile(new URL("../servidor/api/operacoes/sensor_eventos.php", import.meta.url), "utf8");
+const sensorEventsApi = await readFile(new URL("../servidor/api/operacoes/sensor_eventos.php", import.meta.url), "utf8")
+  // A meta foi para meta_carregamento.php (usada pelo pulso e pela leitura).
+  + await readFile(new URL("../servidor/api/operacoes/meta_carregamento.php", import.meta.url), "utf8");
 const readingsEndpoint = await readFile(new URL("../servidor/api/operacoes/leituras.php", import.meta.url), "utf8");
 const sensorQueueRepository = await readFile(new URL("../servidor/src/Persistencia/RepositorioFilaSensor.php", import.meta.url), "utf8");
 const finishLoadingApi = await readFile(new URL("../servidor/api/operacoes/encerrar_carregamento.php", import.meta.url), "utf8");

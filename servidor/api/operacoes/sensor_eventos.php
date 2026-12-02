@@ -6,6 +6,7 @@ define("TRACE_SKIP_SESSION", true);
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
 require_once __DIR__ . "/temporizacao_leitor.php";
 require_once __DIR__ . "/vinculo_leitor.php";
+require_once __DIR__ . "/meta_carregamento.php";
 require_once __DIR__ . "/../../src/Aplicacao/ServicoComandoClp.php";
 require_once __DIR__ . "/../../src/Aplicacao/ServicoPausasCarregamento.php";
 
@@ -492,146 +493,20 @@ try {
             "scanner_correlated_reading_id" => null,
         ],
     );
-    $planned = $pdo->prepare(
-        "SELECT COALESCE(SUM(ri.planned_quantity), 0)
-         FROM romaneio_itens ri
-         WHERE ri.romaneio_id = :romaneio_id
-           AND (ri.truck_id = :truck_id OR ri.truck_id IS NULL)",
+    $goal = trace_loading_goal_check(
+        $pdo,
+        (int) $device["company_id"],
+        $loading,
+        (int) $loadingId,
+        (int) $equipmentId,
+        $countsTowardPlan,
+        $eventAtEpochMs,
     );
-    $planned->execute([
-        "romaneio_id" => $loading["romaneio_id"],
-        "truck_id" => $loading["truck_id"],
-    ]);
-    $plannedQuantity = (int) $planned->fetchColumn();
-    $detected = $pdo->prepare(
-        "SELECT COUNT(*) FROM eventos_sensor
-         WHERE carregamento_id = :loading_id AND equipment_id = :equipment_id
-           AND conta_na_meta = 1",
-    );
-    $detected->execute([
-        "loading_id" => $loadingId,
-        "equipment_id" => $equipmentId,
-    ]);
-    $detectedBags = (int) $detected->fetchColumn();
-    $nearEndWarning = null;
-    $remainingQuantity = $plannedQuantity - $detectedBags;
-    $warningThreshold = $plannedQuantity > 0
-        ? max(1, (int) ceil($plannedQuantity * 0.1))
-        : 0;
-    if ($remainingQuantity > 0 && $remainingQuantity <= $warningThreshold) {
-        $existingWarning = $pdo->prepare(
-            "SELECT 1 FROM logs_auditoria
-             WHERE company_id = :company_id AND action = 'ALERTA_FIM_CARGA'
-               AND entity_type = 'carregamento' AND entity_id = :loading_id LIMIT 1",
-        );
-        $existingWarning->execute([
-            "company_id" => $device["company_id"],
-            "loading_id" => $loadingId,
-        ]);
-        if (!$existingWarning->fetchColumn()) {
-            $nearEndWarning = sprintf(
-                "A carga está próxima do fim: faltam %d sacas para a quantidade prevista.",
-                $remainingQuantity,
-            );
-            record_operational_event(
-                $pdo,
-                ["id" => null, "company_id" => $device["company_id"]],
-                "ALERTA_FIM_CARGA",
-                "carregamento",
-                (int) $loadingId,
-                [
-                    "planned_quantity" => $plannedQuantity,
-                    "detected_bags" => $detectedBags,
-                    "remaining_quantity" => $remainingQuantity,
-                    "threshold" => $warningThreshold,
-                    "message" => $nearEndWarning,
-                ],
-            );
-        }
-    }
-    $targetStop = null;
-    $automaticStop = false;
-    if (
-        in_array($loading["state"], ["CARREGANDO", "FINALIZANDO"], true)
-        && $plannedQuantity > 0
-        && $detectedBags >= $plannedQuantity
-    ) {
-        // A parada só é liberada ao CLP depois que a última saca passa pelo
-        // leitor (TRACE_GOAL_STOP_DELAY_MS); antes disso o CLAIM não a entrega
-        // (ServicoGatewayClp). Parar na hora deixava a última saca sem código.
-        $targetStop = (new ServicoComandoClp($pdo))->solicitarParadaAoAtingirMetaRomaneio(
-            ["id" => null, "company_id" => (int) $device["company_id"]],
-            (int) $loadingId,
-            // Só a passagem contada que fecha a meta segura a parada; passagem
-            // que não conta (excesso, após a retomada) para na hora. O prazo conta
-            // da passagem contada mais recente: no modo contador, duas sacas na
-            // mesma consulta podem chegar numa só requisição.
-            $countsTowardPlan
-                ? trace_goal_stop_release_in_ms(max(
-                    $eventAtEpochMs,
-                    ServicoPausasCarregamento::ultimaPassagemContadaEm($pdo, (int) $loadingId, (int) $equipmentId),
-                ))
-                : 0,
-        );
-        $automaticStop = ($targetStop["command_request_id"] ?? null) !== null;
-        $nearEndWarning = $targetStop["operator_alert"];
-        $targetAlreadyRecorded = $pdo->prepare(
-            "SELECT id FROM logs_auditoria
-             WHERE company_id = :company_id AND action = 'QUANTIDADE_PLANEJADA_ATINGIDA'
-               AND entity_type = 'carregamento' AND entity_id = :loading_id
-             ORDER BY id DESC LIMIT 1",
-        );
-        $targetAlreadyRecorded->execute([
-            "company_id" => $device["company_id"],
-            "loading_id" => $loadingId,
-        ]);
-        $targetAuditId = (int) ($targetAlreadyRecorded->fetchColumn() ?: 0);
-        if ($targetAuditId < 1) {
-            record_operational_event(
-                $pdo,
-                ["id" => null, "company_id" => $device["company_id"]],
-                "QUANTIDADE_PLANEJADA_ATINGIDA",
-                "carregamento",
-                (int) $loadingId,
-                [
-                    "planned_quantity" => $plannedQuantity,
-                    "detected_bags" => $detectedBags,
-                    "valid_readings" => null,
-                    "automatic_stop" => $automaticStop,
-                    "stop_reason" => $targetStop["stop_reason"],
-                    "physical_stop_request_status" => $targetStop["physical_stop_request_status"],
-                    "command_request_id" => $targetStop["command_request_id"],
-                    "operator_action" => "CONFIRMAR_PARADA_E_CONFERIR_LEITURAS",
-                ],
-            );
-        } elseif ($targetStop["command_request_id"] !== null) {
-            // Associa a solicitação de parada ao evento existente quando uma
-            // tentativa posterior conseguir enfileirar o comando no gateway.
-            $updateTargetAudit = $pdo->prepare(
-                "UPDATE logs_auditoria
-                 SET metadata = JSON_SET(
-                   COALESCE(metadata, JSON_OBJECT()),
-                   '$.automatic_stop', :automatic_stop,
-                   '$.physical_stop_request_status', :physical_stop_request_status,
-                   '$.command_request_id', :command_request_id,
-                   '$.detected_bags', :detected_bags,
-                   '$.updated_at', DATE_FORMAT(NOW(3), '%Y-%m-%d %H:%i:%s.%f')
-                 )
-                 WHERE id = :id AND company_id = :company_id
-                   AND action = 'QUANTIDADE_PLANEJADA_ATINGIDA'
-                   AND entity_type = 'carregamento' AND entity_id = :loading_id",
-            );
-            $updateTargetAudit->execute([
-                "automatic_stop" => $automaticStop ? 1 : 0,
-                "physical_stop_request_status" => $targetStop["physical_stop_request_status"],
-                "command_request_id" => (int) $targetStop["command_request_id"],
-                "detected_bags" => $detectedBags,
-                "id" => $targetAuditId,
-                "company_id" => (int) $device["company_id"],
-                "loading_id" => (int) $loadingId,
-            ]);
-        }
-    }
+    $plannedQuantity = $goal["planned_quantity"];
+    $detectedBags = $goal["detected_bags"];
+    $nearEndWarning = $goal["near_end_warning"];
+    $targetStop = $goal["target_stop"];
+    $automaticStop = $goal["automatic_stop"];
     $pdo->commit();
     // A evidência será solicitada somente se a leitura indicar falta de código
     // ou produto fora do romaneio.

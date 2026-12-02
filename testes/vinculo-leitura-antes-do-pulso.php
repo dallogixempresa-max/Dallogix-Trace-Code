@@ -180,7 +180,7 @@ $db = banco();
 pulso($db, 1, $base - 23);
 confere(liga($db, $base) === 1, 'Código 23 ms depois do início do pulso é ligado a ele.');
 putenv('TRACE_SCANNER_PULSE_BEFORE_READ_TOLERANCE_MS');
-confere(trace_pulse_before_read_tolerance_ms() === 0, 'Sem configuração a tolerância é 0 (sem tempo no software).');
+confere(trace_pulse_before_read_tolerance_ms() === 150, 'Sem configuração a tolerância é 150 ms (diferença de relógio tela x CLP).');
 putenv('TRACE_SCANNER_PULSE_BEFORE_READ_TOLERANCE_MS=0');
 $db = banco();
 pulso($db, 1, $base - 19);

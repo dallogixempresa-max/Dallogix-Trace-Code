@@ -77,6 +77,7 @@ export class ServicoLeiturasOperacionais {
     let associationDeadline = Math.max(startedAt + 200, Math.min(receivedAt, startedAt) + 3000);
     let associationWaitApplied = false;
     let transientRetryCount = 0;
+    let rateLimitedRetryCount = 0;
     while (Number(this.state.loadingId) === loadingId) {
       const response = await this.api.fetch("/api/leituras.php", {
         method: "POST",
@@ -102,9 +103,23 @@ export class ServicoLeiturasOperacionais {
           associationDeadline = Math.max(associationDeadline, Math.min(receivedAt, startedAt) + Math.min(serverWaitMs, 15000));
         }
         if (waitingForPassage && Date.now() < associationDeadline) {
-          await new Promise((resolve) => setTimeout(resolve, 100));
+          // 250 ms: com várias leituras na fila (enxurrada de ERROR) 100 ms
+          // estourava o limite de 10 requisições/s do nginx (429).
+          await new Promise((resolve) => setTimeout(resolve, 250));
           continue;
         }
+      }
+
+      // 429 do nginx (limite de requisições) não é resposta do Trace: espere e
+      // tente de novo com o mesmo identificador, sem perder a leitura.
+      if (response.status === 429 && rateLimitedRetryCount < 20) {
+        rateLimitedRetryCount++;
+        const retryAfterSeconds = Number(response.headers?.get?.("Retry-After"));
+        const waitMs = Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
+          ? Math.min(retryAfterSeconds * 1000, 2000)
+          : Math.min(250 * rateLimitedRetryCount, 1000);
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+        continue;
       }
 
       // A janela de associação só limita espera por um evento M2052 ainda não

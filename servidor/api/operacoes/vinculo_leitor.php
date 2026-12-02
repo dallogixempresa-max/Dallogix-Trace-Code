@@ -328,14 +328,15 @@ function trace_sequential_open_passages(
 /**
  * Modo leitura_antes_do_pulso: quanto o pulso M2052 pode ter começado ANTES da
  * captura do código e ainda receber esse código (atraso do Wedge até a tela).
- * Precisa ficar abaixo do intervalo entre duas sacas reais. Padrão 0 (sem tempo no
- * software, pedido do CLP): só ligue se o Wedge entregar o código depois do pulso.
+ * Precisa ficar abaixo do intervalo entre duas sacas reais. Padrão 150 ms: não é
+ * espera, só cobre a diferença de relógio entre a tela (Wedge) e o CLP/Node-RED
+ * (na bancada o código chegou 10–25 ms depois do início do pulso). 0 = regra estrita.
  */
 function trace_pulse_before_read_tolerance_ms(): int
 {
     $raw = getenv("TRACE_SCANNER_PULSE_BEFORE_READ_TOLERANCE_MS");
-    $parsed = filter_var($raw === false || trim((string) $raw) === "" ? 0 : trim((string) $raw), FILTER_VALIDATE_INT);
-    return max(0, min(1000, $parsed === false ? 0 : (int) $parsed));
+    $parsed = filter_var($raw === false || trim((string) $raw) === "" ? 150 : trim((string) $raw), FILTER_VALIDATE_INT);
+    return max(0, min(1000, $parsed === false ? 150 : (int) $parsed));
 }
 
 /**
@@ -688,11 +689,14 @@ function trace_scanner_apply_error_upgrade(
     $note = "ERROR substituído por código válido na mesma saca (leitura {$readingId}).";
     $discarded = 0;
     if ($discardEvidence) {
+        // Inclui a foto já CAPTURADA (a pasta da Keyence é lida a cada 1 s e o
+        // código pode chegar depois): a saca agora é VALIDO e a foto do ERROR
+        // fica guardada, mas fora do relatório (relatorio_auditoria.php).
         $discard = $pdo->prepare(
             "UPDATE solicitacoes_imagens_evidencia
              SET status = 'DESCARTADA', error_message = :note
              WHERE sensor_event_id = :sensor_event_id AND carregamento_id = :loading_id
-               AND reason = 'SEM_LEITURA' AND status IN ('PENDENTE', 'CAPTURANDO', 'ERRO')",
+               AND reason = 'SEM_LEITURA' AND status IN ('PENDENTE', 'CAPTURANDO', 'ERRO', 'CAPTURADA')",
         );
         $discard->execute(["note" => $note, "sensor_event_id" => $sensorEventId, "loading_id" => $loadingId]);
         $discarded = $discard->rowCount();

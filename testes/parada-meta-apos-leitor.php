@@ -187,7 +187,9 @@ verificar($comando($id)["liberar_apos"] === null, "A parada por excesso não her
 
 // --------------------------------------- 5) ligações no código que usa as regras
 $root = __DIR__ . "/..";
-$eventApi = (string) file_get_contents("$root/servidor/api/operacoes/sensor_eventos.php");
+// A regra da meta foi para meta_carregamento.php (usada pelo registro do pulso e pela leitura).
+$eventApi = (string) file_get_contents("$root/servidor/api/operacoes/sensor_eventos.php")
+    . (string) file_get_contents("$root/servidor/api/operacoes/meta_carregamento.php");
 $migracao = (string) file_get_contents("$root/banco-de-dados/migrations/086_parada_meta_apos_leitor.sql");
 verificar(preg_match('/\$countsTowardPlan\s*\?\s*trace_goal_stop_release_in_ms\(max\(\s*\$eventAtEpochMs,\s*ServicoPausasCarregamento::ultimaPassagemContadaEm\(.*?\),\s*\)\)\s*:\s*0,/s', $eventApi) === 1, "O prazo conta da passagem contada mais recente e só vale para a saca que fecha a meta.");
 verificar(str_contains($eventApi, '"stop_release_in_ms" => $targetStop["stop_release_in_ms"] ?? 0'), "A resposta informa ao node-red quanto falta.");

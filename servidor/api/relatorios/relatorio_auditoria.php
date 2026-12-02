@@ -687,6 +687,9 @@ if ($loadIds !== []) {
            ON r.carregamento_id = i.carregamento_id AND r.reason = i.reason
           AND (i.path LIKE CONCAT('%keyence-', r.id, '-%') OR i.path LIKE CONCAT('%capture-', r.id, '-%'))
          WHERE i.carregamento_id IN ({$placeholders}) AND i.reason <> 'NORMAL'
+           -- Foto de um ERROR depois substituído por código válido na mesma saca:
+           -- a solicitação foi DESCARTADA e a foto fica fora do relatório.
+           AND (r.id IS NULL OR r.status <> 'DESCARTADA')
            AND (i.reason <> 'EXCESSO'
              OR COALESCE(l.sensor_event_id, r.sensor_event_id) IS NULL
              OR EXISTS (

@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
 require_once __DIR__ . "/temporizacao_leitor.php";
 require_once __DIR__ . "/vinculo_leitor.php";
+require_once __DIR__ . "/meta_carregamento.php";
 require_once __DIR__ . "/../../src/Aplicacao/ClassificadorLeitura.php";
 require_once __DIR__ . "/../../src/Aplicacao/ValidadorCodigoBarras.php";
 require_once __DIR__ . "/../../src/Aplicacao/SolicitacaoLeitura.php";
@@ -369,7 +370,14 @@ if ($sensorEventId && $loadingPlannedQuantity > 0) {
     $sensorPosition = $pdo->prepare(
         "SELECT COUNT(*) FROM eventos_sensor
          WHERE carregamento_id = :loading_id AND equipment_id = :equipment_id
-           AND conta_na_meta = 1 AND (
+           AND conta_na_meta = 1"
+        // leitura_antes_do_pulso: pulso ainda sem resultado (talvez extra) não
+        // ocupa posição; só os que já fecharam um resultado e este próprio pulso.
+        . (trace_scanner_link_mode() === "leitura_antes_do_pulso"
+            ? " AND (id = :claimed_sensor_event_id OR EXISTS (
+                 SELECT 1 FROM leituras lp WHERE lp.sensor_event_id = eventos_sensor.id AND lp.conta_na_meta = 1))"
+            : "")
+        . " AND (
              (event_at_epoch_ms IS NULL AND id <= :legacy_sensor_event_id)
              OR event_at_epoch_ms < :event_at_before
              OR (event_at_epoch_ms = :event_at_equal AND id <= :sensor_event_id)
@@ -382,6 +390,7 @@ if ($sensorEventId && $loadingPlannedQuantity > 0) {
         "event_at_before" => $sensorEventAtEpochMs,
         "event_at_equal" => $sensorEventAtEpochMs,
         "sensor_event_id" => $sensorEventId,
+        ...(trace_scanner_link_mode() === "leitura_antes_do_pulso" ? ["claimed_sensor_event_id" => $sensorEventId] : []),
     ]);
     $physicalEventPosition = (int) $sensorPosition->fetchColumn();
     $physicalExcess = $physicalEventPosition > $loadingPlannedQuantity;
@@ -712,6 +721,31 @@ if ($sensorEventId && ($noReadEvidenceRequired || $result === "PRODUTO_INCORRETO
 }
 $loadStatus = $loading["state"] === "FINALIZANDO" ? "COMPLETO" : "EM_ANDAMENTO";
 $stopDetails = $wrongProductStop;
+// leitura_antes_do_pulso: o pulso só passa a contar quando este resultado se
+// liga a ele, então o fim de carga e a parada da meta são avaliados aqui (no
+// registro do pulso a contagem ignora pulsos ainda sem resultado).
+$goalCheck = null;
+if ($sensorEventId && $errorUpgrade === null && $countsTowardPlan && $wrongProductStop === null
+    && trace_scanner_link_mode() === "leitura_antes_do_pulso") {
+    $goalEventAtMs = (int) ($sensorEvent["event_at_epoch_ms"] ?? 0);
+    if ($goalEventAtMs < 1) {
+        $goalEventAtMs = $sensorEvent["device_detected_at"] !== null
+            ? trace_sql_datetime_to_epoch_ms((string) $sensorEvent["device_detected_at"])
+            : (int) $sensorEvent["server_detected_at_epoch_ms"];
+    }
+    $goalCheck = trace_loading_goal_check(
+        $pdo,
+        (int) $usuarioAtor["company_id"],
+        $loading,
+        (int) $loadingId,
+        (int) $loading["equipment_id"],
+        true,
+        $goalEventAtMs,
+    );
+    if ($goalCheck["target_stop"] !== null) {
+        $stopDetails = $goalCheck["target_stop"];
+    }
+}
 $pdo->commit();
 responder_json(
     [
@@ -736,7 +770,10 @@ responder_json(
             "command_request_id" => $stopDetails["command_request_id"] ?? null,
             "operator_alert" => $barcodeUnmatched
                 ? "Código válido não cadastrado no catálogo. A esteira foi pausada para conferência; o saco não foi contado na quantidade prevista."
-                : ($wrongProductStop["operator_alert"] ?? ($loading["operator_alert"] ?? null)),
+                : ($wrongProductStop["operator_alert"]
+                    ?? ($goalCheck["target_stop"]["operator_alert"] ?? null)
+                    ?? ($goalCheck["near_end_warning"] ?? null)
+                    ?? ($loading["operator_alert"] ?? null)),
         ],
     ],
     201,

@@ -194,13 +194,18 @@ confere($aplicado['replaced'] && $aplicado['discarded_evidence_requests'] === 0,
 confere(linha($db, 'SELECT status FROM solicitacoes_imagens_evidencia')['status'] === 'PENDENTE', 'O pedido segue pendente para a foto do produto incorreto.');
 confere(linha($db, 'SELECT conta_na_meta FROM leituras')['conta_na_meta'] === 0, 'PRODUTO_INCORRETO sai da meta como numa leitura normal.');
 
-// Foto já capturada não é descartada (fica arquivada).
+// Foto já capturada (a pasta da Keyence é lida a cada 1 s e o código chegou
+// depois): a solicitação também vira DESCARTADA. A foto fica no arquivo, mas
+// sai do relatório; antes ela ficava SEM_LEITURA numa saca VALIDO e o PDF falhava.
 $db = banco();
 passagem($db, 1, $base);
 $erroId = grava($db, 1, 'error');
 $db->exec("UPDATE solicitacoes_imagens_evidencia SET status = 'CAPTURADA'");
 $aplicado = trace_scanner_apply_error_upgrade($db, EMPRESA, CARREGAMENTO, $erroId, 1, 5, '7898250782479', 'VALIDO', true, true);
-confere($aplicado['replaced'] && linha($db, 'SELECT status FROM solicitacoes_imagens_evidencia')['status'] === 'CAPTURADA', 'Foto já capturada continua no arquivo.');
+confere($aplicado['replaced'] && $aplicado['discarded_evidence_requests'] === 1
+    && linha($db, 'SELECT status FROM solicitacoes_imagens_evidencia')['status'] === 'DESCARTADA', 'Foto já capturada do ERROR substituído é descartada.');
+$relatorio = (string) file_get_contents(__DIR__ . '/../servidor/api/relatorios/relatorio_auditoria.php');
+confere(str_contains($relatorio, "AND (r.id IS NULL OR r.status <> 'DESCARTADA')"), 'O relatório não anexa foto de solicitação descartada.');
 
 // Código primeiro e depois ERROR (ordem inversa do redisparo).
 $db = banco();

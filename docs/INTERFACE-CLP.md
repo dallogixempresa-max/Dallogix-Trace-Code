@@ -360,7 +360,7 @@ Regras desse modo (o padrão continua `sequencial`; nada muda sem a chave):
   "Leituras sem passagem".
 - O CLP dá o pulso junto com o resultado e o Wedge entrega o código 10–25 ms
   depois (medido na bancada em 02/12/2026): um pulso que começou até
-  `TRACE_SCANNER_PULSE_BEFORE_READ_TOLERANCE_MS` (padrão 300 ms, 0–1000) ANTES da
+  `TRACE_SCANNER_PULSE_BEFORE_READ_TOLERANCE_MS` (padrão 150 ms, 0–1000) ANTES da
   captura ainda recebe o código. Mantenha abaixo do intervalo entre duas sacas.
 - Duas leituras antes de um pulso (sacas coladas) são ligadas na ordem: o 1º
   pulso fica com a 1ª leitura, o 2º com a 2ª.
@@ -407,8 +407,9 @@ A troca mantém o id da leitura e a passagem, grava código, produto, resultado 
 ocorrência de produto incorreto incluídos), registra o evento
 `LEITURA_ERRO_SUBSTITUIDA` ("ERROR substituído por código válido") — não um
 segundo `LEITURA_REGISTRADA` — e tira o alarme do ERROR sem apagar histórico: a
-solicitação de foto `SEM_LEITURA` ainda não capturada vira `DESCARTADA` (no
-`PRODUTO_INCORRETO` ela vira foto de produto incorreto) e a ocorrência
+solicitação de foto `SEM_LEITURA` vira `DESCARTADA`, mesmo já capturada (a foto
+fica no arquivo, mas não entra no relatório; no `PRODUTO_INCORRETO` ela vira foto
+de produto incorreto) e a ocorrência
 `FALHA_SEM_LEITURA` daquele ERROR passa a `LEITURA_ERRO_SUBSTITUIDA` com a nota.
 A central recebe o evento e aplica a mesma troca na leitura da passagem.
 
@@ -439,8 +440,14 @@ No modo `leitura_antes_do_pulso`:
 - **Pulso extra**: pulso que nenhum resultado reclamou (ex.: 2 ou 3 pulsos por
   saca). Fica registrado (`PULSO_EXTRA_IGNORADO`, leitura com `conta_na_meta = 0`),
   **não conta**, não vira falha e não pede foto.
-- `TRACE_SCANNER_PULSE_BEFORE_READ_TOLERANCE_MS` agora tem padrão **0** (sem tempo
-  no software). Só ligue se o Wedge entregar o código depois do pulso.
+- `TRACE_SCANNER_PULSE_BEFORE_READ_TOLERANCE_MS` tem padrão **150 ms**. Não é um
+  tempo de espera: o software não aguarda nada por causa dele. Só cobre a diferença
+  de relógio entre a tela (Wedge) e o CLP/Node-RED — na bancada o código chegou
+  10–25 ms depois do início do pulso, e com 0 esse código ia para o pulso seguinte
+  (o da saca de trás, se a saca só teve um pulso). `0` volta à regra estrita.
+- **Pulso extra e meta:** pulso ainda sem resultado não conta na meta nem ocupa
+  posição para excesso; a meta, a parada e o excesso são avaliados quando o
+  resultado do leitor se liga ao pulso.
 - **Requisito/limitação:** a leitura da saca seguinte precisa acontecer **depois**
   do pulso da saca anterior. Se o CLP atrasar o pulso a ponto de a próxima saca
   ser lida antes dele, o código dessa próxima saca é absorvido pela anterior.
