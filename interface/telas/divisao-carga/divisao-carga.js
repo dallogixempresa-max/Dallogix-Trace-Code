@@ -1,12 +1,12 @@
 import { button, esc } from "../../js/funcoes/html.js";
-import { data, numero } from "../../js/funcoes/formato.js?v=202612020003";
-import { agora } from "../../js/funcoes/relogio.js?v=202612020003";
-import { rotuloComando, rotuloEstado, rotuloStatusComando, rotuloStatusRomaneio } from "../../js/funcoes/rotulos.js?v=202612020003";
+import { data, numero } from "../../js/funcoes/formato.js?v=202612020004";
+import { agora } from "../../js/funcoes/relogio.js?v=202612020004";
+import { rotuloComando, rotuloEstado, rotuloStatusComando, rotuloStatusRomaneio } from "../../js/funcoes/rotulos.js?v=202612020004";
 import {
   pageHeader,
   manifestsTable,
   statuses,
-} from "../../js/funcoes/view.js?v=202612020003";
+} from "../../js/funcoes/view.js?v=202612020004";
 
 export function division(store) {
   const manifest = store.state.manifestDetail;

@@ -1,6 +1,6 @@
-import { setFormFeedback } from "../componentes/form-feedback.js?v=202612020003";
-import { agora } from "../funcoes/relogio.js?v=202612020003";
-import { validarCadastroRomaneio } from "../funcoes/romaneio.js?v=202612020003";
+import { setFormFeedback } from "../componentes/form-feedback.js?v=202612020004";
+import { agora } from "../funcoes/relogio.js?v=202612020004";
+import { validarCadastroRomaneio } from "../funcoes/romaneio.js?v=202612020004";
 
 function dataLocalAtual(now) {
   const date = now();

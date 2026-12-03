@@ -1,4 +1,4 @@
-import { agora } from "./relogio.js?v=202612020003";
+import { agora } from "./relogio.js?v=202612020004";
 
 const traceTimeZone = "America/Sao_Paulo";
 const dateOnly = new Intl.DateTimeFormat("pt-BR", {

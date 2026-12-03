@@ -1,5 +1,5 @@
 /* Tela de operação: acompanhamento do romaneio e comandos da Dala. */
-@import url("/css/responsive.css?v=202612020003");
+@import url("/css/responsive.css?v=202612020004");
 
 /* A tela trabalha com três blocos claros: cabeçalho, acompanhamento e controle.
    Todas as regras ficam escopadas para não alterar as demais telas. */
@@ -1265,4 +1265,12 @@ body.work-page:has(.work-operation-screen) .work-item-progress-values > strong {
   body.work-page:has(.work-operation-screen) .work-operation-layout.has-machine-controls {
     grid-template-columns: minmax(0, 1fr) clamp(230px, 24vw, 310px);
   }
+}
+
+/* O cabeçalho (voltar, título e "Finalizar romaneio") não pode encolher: a tela
+   é uma coluna flex de altura fixa e, com muitos itens no romaneio, o cabeçalho
+   (min-height: 0 em responsive.css) era espremido e o título/botões ficavam
+   sobrepostos ao painel de acompanhamento logo abaixo. */
+body.work-page:has(.work-operation-screen) .work-screen-header {
+  flex: 0 0 auto;
 }

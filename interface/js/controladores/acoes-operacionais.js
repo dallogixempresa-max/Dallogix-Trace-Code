@@ -1,7 +1,7 @@
 import {
   motivoBloqueioFinalizacao,
   podeFinalizarCarregamento,
-} from "../funcoes/regras-carregamento.js?v=202612020003";
+} from "../funcoes/regras-carregamento.js?v=202612020004";
 
 const ACOES_COMANDO_MAQUINA = new Set([
   "start-machine",

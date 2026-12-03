@@ -1,15 +1,15 @@
-import { configurarSessaoPorAba } from "./sessao.js?v=202612020003";
-import { ClienteApi, erroRespostaHttp } from "./api/ClienteApi.js?v=202612020003";
-import { notificar } from "./componentes/notificacoes.js?v=202612020003";
-import { logFrontend, configurarTransporteLogs } from "./utilitarios/LogFrontend.js?v=202612020003";
-import { ServicoAtivacaoLocal } from "./servicos/ServicoAtivacaoLocal.js?v=202612020003";
-import { ServicoObservabilidade } from "./servicos/ServicoObservabilidade.js?v=202612020003";
+import { configurarSessaoPorAba } from "./sessao.js?v=202612020004";
+import { ClienteApi, erroRespostaHttp } from "./api/ClienteApi.js?v=202612020004";
+import { notificar } from "./componentes/notificacoes.js?v=202612020004";
+import { logFrontend, configurarTransporteLogs } from "./utilitarios/LogFrontend.js?v=202612020004";
+import { ServicoAtivacaoLocal } from "./servicos/ServicoAtivacaoLocal.js?v=202612020004";
+import { ServicoObservabilidade } from "./servicos/ServicoObservabilidade.js?v=202612020004";
 import {
   bindLoginForm,
   bindLocalActivationForm,
   renderLogin,
   renderLocalActivation,
-} from "../telas/acesso/acesso.js?v=202612020003";
+} from "../telas/acesso/acesso.js?v=202612020004";
 
 configurarSessaoPorAba();
 
