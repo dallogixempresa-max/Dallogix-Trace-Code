@@ -1,5 +1,5 @@
 /* Tela de operação: acompanhamento do romaneio e comandos da Dala. */
-@import url("/css/responsive.css?v=202612020004");
+@import url("/css/responsive.css?v=202612020005");
 
 /* A tela trabalha com três blocos claros: cabeçalho, acompanhamento e controle.
    Todas as regras ficam escopadas para não alterar as demais telas. */
@@ -1273,4 +1273,68 @@ body.work-page:has(.work-operation-screen) .work-item-progress-values > strong {
    sobrepostos ao painel de acompanhamento logo abaixo. */
 body.work-page:has(.work-operation-screen) .work-screen-header {
   flex: 0 0 auto;
+}
+
+/* Cabeçalho em três colunas reais (voltar | título | finalizar): o botão
+   "Finalizar romaneio" deixa de ser posicionado por cima e não sobrepõe o
+   título em resolução nenhuma. No celular (até 620 px) vale o layout próprio. */
+@media (min-width: 621px) {
+  body.work-page:has(.work-operation-screen) .work-screen-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);
+    align-items: start;
+  }
+
+  body.work-page:has(.work-operation-screen) .work-header-actions {
+    grid-column: 1;
+    justify-self: start;
+    min-width: 0;
+  }
+
+  body.work-page:has(.work-operation-screen) .work-screen-heading {
+    grid-column: 2;
+    min-width: 0;
+  }
+
+  body.work-page:has(.work-operation-screen) .work-screen-heading h2 {
+    overflow-wrap: anywhere;
+  }
+
+  body.work-page:has(.work-operation-screen) .work-header-finish-actions {
+    position: static;
+    grid-column: 3;
+    justify-self: end;
+    width: min(100%, 420px);
+  }
+}
+
+/* Celular: "← Romaneios" e "Finalizar romaneio" na primeira linha, título na
+   segunda, sem posicionamento por cima (antes o botão invadia o título). */
+@media (max-width: 620px) {
+  body.work-page:has(.work-operation-screen) .work-screen-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    padding-top: 0;
+    gap: 8px;
+  }
+
+  body.work-page:has(.work-operation-screen) .work-header-actions {
+    position: static;
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: start;
+  }
+
+  body.work-page:has(.work-operation-screen) .work-header-finish-actions {
+    position: static;
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    width: 100%;
+  }
+
+  body.work-page:has(.work-operation-screen) .work-screen-heading {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
 }

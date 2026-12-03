@@ -1,4 +1,4 @@
-import { agora } from "./relogio.js?v=202612020004";
+import { agora } from "./relogio.js?v=202612020005";
 import { button, esc } from "./html.js";
 
 export function produtosDisponiveisParaRomaneio(products, selectedId = "") {

@@ -1,12 +1,12 @@
 import { button, esc } from "../../js/funcoes/html.js";
-import { data, numero } from "../../js/funcoes/formato.js?v=202612020004";
-import { agora } from "../../js/funcoes/relogio.js?v=202612020004";
-import { rotuloComando, rotuloEstado, rotuloStatusComando, rotuloStatusRomaneio } from "../../js/funcoes/rotulos.js?v=202612020004";
+import { data, numero } from "../../js/funcoes/formato.js?v=202612020005";
+import { agora } from "../../js/funcoes/relogio.js?v=202612020005";
+import { rotuloComando, rotuloEstado, rotuloStatusComando, rotuloStatusRomaneio } from "../../js/funcoes/rotulos.js?v=202612020005";
 import {
   pageHeader,
   manifestsTable,
   statuses,
-} from "../../js/funcoes/view.js?v=202612020004";
+} from "../../js/funcoes/view.js?v=202612020005";
 
 const STATUS_OPTIONS = [
   ["", "Todos os status"],

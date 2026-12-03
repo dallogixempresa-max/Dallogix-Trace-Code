@@ -1,6 +1,6 @@
-import { agora } from "../funcoes/relogio.js?v=202612020004";
-import { ClienteApi } from "../api/ClienteApi.js?v=202612020004";
-import { logFrontend } from "../utilitarios/LogFrontend.js?v=202612020004";
+import { agora } from "../funcoes/relogio.js?v=202612020005";
+import { ClienteApi } from "../api/ClienteApi.js?v=202612020005";
+import { logFrontend } from "../utilitarios/LogFrontend.js?v=202612020005";
 
 export const MAX_OFFLINE_OPERATIONS_PER_OWNER = 20;
 // Modo leitor: cada leitura é uma saca; uma queda de rede longa pode juntar

@@ -1,4 +1,4 @@
-import { setFormFeedback } from "../componentes/form-feedback.js?v=202612020004";
+import { setFormFeedback } from "../componentes/form-feedback.js?v=202612020005";
 
 function desabilitarBotaoEnviar(form, disabled) {
   const button = form.querySelector('button[type="submit"]');

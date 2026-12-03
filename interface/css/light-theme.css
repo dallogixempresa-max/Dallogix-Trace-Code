@@ -6977,3 +6977,24 @@ body {
     flex: 1 1 auto;
   }
 }
+
+/* Ícones com tamanho estável em qualquer resolução: a regra global
+   "svg { max-width: 100% }" (responsive.css) e os contêineres flex podiam
+   espremer o ícone até ficar minúsculo quando faltava espaço. O ícone não
+   encolhe; quem cede espaço é o texto ao lado. */
+.nav-icon,
+.nav-icon svg,
+.button svg,
+button svg,
+.badge svg,
+.status-icon,
+.status-icon svg {
+  flex-shrink: 0;
+}
+
+.nav-icon svg,
+.button svg,
+button svg,
+.badge svg {
+  max-width: none;
+}
