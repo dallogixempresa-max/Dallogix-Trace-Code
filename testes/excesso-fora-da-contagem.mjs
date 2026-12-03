@@ -62,3 +62,13 @@ test("a ocorrência continua registrada para relatório, foto e alerta", () => {
   assert.match(relatorio, /"\$reason · não contabilizada"/);
   assert.match(relatorio, /l\.result = 'PRODUTO_INCORRETO'/);
 });
+
+test("relatório: 'Sacas detectadas pelo sensor M2052' não conta nem numera pulso ainda sem resultado", () => {
+  const consulta = relatorio.match(/\$passageQuery = \$pdo->prepare\(([\s\S]*?)\);\n/)?.[1] || "";
+  assert.match(consulta, /l\.conta_na_meta = 1\) AS classificada_na_carga/);
+  const laco = relatorio.match(/foreach \(\$passages as \$passage\) \{([\s\S]*?)\n    \}\n/)?.[1] || "";
+  const filtro = laco.indexOf('(int) $passage["classificada_na_carga"] !== 1');
+  assert.ok(filtro > 0, "o laço filtra a passagem não classificada");
+  assert.ok(filtro < laco.indexOf('$operationSummary["passages"]++'), "o filtro vem antes da contagem");
+  assert.ok(filtro < laco.indexOf("$passageNumbers[$loadingId] = "), "o filtro vem antes da numeração 'Saco N'");
+});

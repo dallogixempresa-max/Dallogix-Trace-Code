@@ -474,6 +474,14 @@ if ($loadIds !== []) {
                 EXISTS (SELECT 1 FROM leituras l
                         WHERE l.sensor_event_id = eventos_sensor.id
                           AND l.result = 'EXCESSO') AS produto_excedente,
+                -- Passagem já classificada como carga (mesma regra da tela da
+                -- operação): o pulso ainda sem resultado do leitor pode ser saca a
+                -- mais ou fora do romaneio e não entra na contagem.
+                EXISTS (SELECT 1 FROM leituras l
+                        WHERE l.sensor_event_id = eventos_sensor.id
+                          AND l.conta_na_meta = 1) AS classificada_na_carga,
+                EXISTS (SELECT 1 FROM leituras l
+                        WHERE l.sensor_event_id = eventos_sensor.id) AS tem_leitura,
                 CAST(ROUND(UNIX_TIMESTAMP(detected_at) * 1000) AS UNSIGNED) AS server_detected_at_epoch_ms
          FROM eventos_sensor WHERE carregamento_id IN ({$placeholders})",
     );
@@ -532,6 +540,14 @@ if ($loadIds !== []) {
                 $wrongProductReasonByEvent[(int) $passage["id"]] = $reason;
             }
             $sackReferencesByEvent[(int) $passage["id"]] = "$reason · não contabilizada";
+            continue;
+        }
+        if ((int) $passage["classificada_na_carga"] !== 1) {
+            // Sem leitura ligada ainda: fica fora de "Sacas detectadas" e da
+            // numeração até o leitor dizer se é carga, excesso ou divergência.
+            $sackReferencesByEvent[(int) $passage["id"]] = (int) $passage["tem_leitura"] === 1
+                ? "Passagem fora da carga · não contabilizada"
+                : "Leitura em processamento · não contabilizada";
             continue;
         }
         $passageNumbers[$loadingId] = ($passageNumbers[$loadingId] ?? 0) + 1;

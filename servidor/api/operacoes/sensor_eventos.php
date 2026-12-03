@@ -219,6 +219,7 @@ if ($action === "FINALIZE_EXPIRED") {
                     "sensor_event_id" => (int) $sensorEventId,
                     "result" => $readingResult,
                     "source" => "sensor_timeout",
+                    ...($physicalExcess ? ["physical_excess" => true] : []),
                     // A central grava read_at como DATETIME em UTC (mesmo relógio do NOW()).
                     "read_at" => (new DateTimeImmutable("now", new DateTimeZone("UTC")))->format("Y-m-d H:i:s.v"),
                 ],

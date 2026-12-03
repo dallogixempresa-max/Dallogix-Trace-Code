@@ -37,9 +37,13 @@ final class RepositorioPayloadSincronizacao
                     $data["remote_carregamento_id"] = $remoteLoadingId;
                 }
             }
-            $sensorEventUuid = $this->buscarUuidEventoSensorDaLeitura($companyId, $entityId);
-            if ($sensorEventUuid !== null) {
-                $data["sensor_event_uuid"] = $sensorEventUuid;
+            $sensorEvent = $this->buscarEventoSensorDaLeitura($companyId, $entityId);
+            if ($sensorEvent !== null) {
+                $data["sensor_event_uuid"] = $sensorEvent["event_uuid"];
+                // Estado atual da passagem na origem. A saca a mais (excesso
+                // físico) sai da meta numa transação posterior à da passagem, que
+                // pode já ter ido ao Central contando; isto a tira de lá também.
+                $data["sensor_conta_na_meta_origem"] = $sensorEvent["conta_na_meta_origem"];
             }
             $payload["data"] = $data;
             return $payload;
@@ -358,21 +362,25 @@ final class RepositorioPayloadSincronizacao
             : null;
     }
 
-    private function buscarUuidEventoSensorDaLeitura(int $companyId, int $readingId): ?string
+    /** @return array{event_uuid:string,conta_na_meta_origem:bool}|null */
+    private function buscarEventoSensorDaLeitura(int $companyId, int $readingId): ?array
     {
         if ($readingId <= 0) {
             return null;
         }
         $statement = $this->connection->prepare(
-            "SELECT s.event_uuid
+            "SELECT s.event_uuid, s.conta_na_meta_origem
              FROM leituras l
              JOIN eventos_sensor s ON s.id = l.sensor_event_id
              WHERE l.id = :reading_id AND l.company_id = :company_id LIMIT 1",
         );
         $statement->execute(["reading_id" => $readingId, "company_id" => $companyId]);
-        $eventUuid = $statement->fetchColumn();
+        $event = $statement->fetch(PDO::FETCH_ASSOC);
 
-        return $eventUuid === false ? null : (string) $eventUuid;
+        return $event === false ? null : [
+            "event_uuid" => (string) $event["event_uuid"],
+            "conta_na_meta_origem" => (int) $event["conta_na_meta_origem"] === 1,
+        ];
     }
 
     /** @return array{event_uuid:string,detected_at:string,device_detected_at:?string,event_at_epoch_ms:?int,conta_na_meta:bool,debounce_ms:int}|null */

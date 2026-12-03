@@ -634,6 +634,9 @@ if ($errorUpgradeDetails !== null) {
             "barcode_unmatched" => $barcodeUnmatched,
             "attempt_number" => $attemptNumber,
             ...($productId !== null ? ["product_id" => (int) $productId] : []),
+            // Saca além da quantidade prevista: a central também a deixa fora da
+            // contagem, mesmo se já recebeu a passagem contando na meta.
+            ...($physicalExcess ? ["physical_excess" => true] : []),
             "discarded_evidence_requests" => $errorUpgradeDetails["discarded_evidence_requests"],
             "neutralized_occurrence_ids" => $errorUpgradeDetails["neutralized_occurrence_ids"],
             "note" => "ERROR substituído por código válido na mesma saca.",
@@ -655,6 +658,7 @@ record_operational_event(
         "no_read" => $noRead,
         "barcode_unmatched" => $barcodeUnmatched,
         "attempt_number" => $attemptNumber,
+        ...($physicalExcess ? ["physical_excess" => true] : []),
         ...($productId !== null ? ["product_id" => (int) $productId] : []),
         // A central grava read_at como DATETIME em UTC (mesmo relógio do NOW()).
         "read_at" => (new DateTimeImmutable("now", new DateTimeZone("UTC")))->format("Y-m-d H:i:s.v"),

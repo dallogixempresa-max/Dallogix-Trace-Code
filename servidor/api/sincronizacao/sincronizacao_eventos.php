@@ -752,6 +752,27 @@ try {
                 "sensor_event_uuid" => $sensorEventUuid,
                 "conta_na_meta" => $countsTowardPlan ? 1 : 0,
             ]);
+            // Leitura recebida antes da passagem que já disse que a origem tirou
+            // esta passagem da meta (saca a mais): vale mesmo se a passagem veio
+            // com a projeção anterior, ainda contando.
+            $excludeBySourceReading = $pdo->prepare(
+                "UPDATE eventos_sensor s
+                 SET s.conta_na_meta_origem = 0, s.conta_na_meta = 0
+                 WHERE s.id = :sensor_event_id AND EXISTS (
+                     SELECT 1 FROM leituras l
+                     JOIN logs_auditoria a
+                       ON a.company_id = l.company_id
+                      AND a.action IN ('LEITURA_REGISTRADA', 'LEITURA_ERRO_SUBSTITUIDA')
+                      AND a.entity_type = 'leitura' AND a.entity_id = l.id
+                     WHERE l.sensor_event_id = s.id AND l.company_id = :company_id
+                       AND (JSON_UNQUOTE(JSON_EXTRACT(a.metadata, '$.payload.data.physical_excess')) IN ('true', '1')
+                         OR JSON_UNQUOTE(JSON_EXTRACT(a.metadata, '$.payload.data.sensor_conta_na_meta_origem')) IN ('false', '0'))
+                 )",
+            );
+            $excludeBySourceReading->execute([
+                "sensor_event_id" => $sensorEventId,
+                "company_id" => $companyId,
+            ]);
             ServicoPausasCarregamento::reclassificarPassagens($pdo, $loadingId);
             $entityId = $sensorEventId;
         }
@@ -860,6 +881,21 @@ try {
                 $readingCountsTowardPlan = $resolvedSensorEvent !== false
                     && in_array($readingResult, ["VALIDO", "SEM_LEITURA"], true)
                     && (int) $resolvedSensorEvent["conta_na_meta"] === 1;
+            }
+            // Saca a mais (excesso físico) ou passagem que a origem já tirou da
+            // meta: a origem decide isso depois de enviar a passagem, então a
+            // passagem pode ter chegado aqui contando. Ela sai da meta antes de a
+            // leitura ser gravada, para nunca somar no Central.
+            $passageExcludedAtSource = ($data["physical_excess"] ?? false) === true
+                || (array_key_exists("sensor_conta_na_meta_origem", $data)
+                    && !filter_var($data["sensor_conta_na_meta_origem"], FILTER_VALIDATE_BOOLEAN));
+            if ($passageExcludedAtSource) {
+                $readingCountsTowardPlan = false;
+                if ($sensorEventId !== null) {
+                    $pdo->prepare(
+                        "UPDATE eventos_sensor SET conta_na_meta_origem = 0, conta_na_meta = 0 WHERE id = :id",
+                    )->execute(["id" => $sensorEventId]);
+                }
             }
             $findSyncedReading = $pdo->prepare(
                 "SELECT id, carregamento_id, sensor_event_id, result, barcode, conta_na_meta FROM leituras
@@ -1074,6 +1110,18 @@ try {
                         $replacementResult = ValidadorCodigoBarras::codigoDecodificadoConfiavel($replacementLookup)
                             ? "PRODUTO_INCORRETO"
                             : "SEM_LEITURA";
+                    }
+                    // Mesma regra do LEITURA_REGISTRADA: a saca a mais que a origem
+                    // tirou da meta também fica fora dela aqui.
+                    if (($data["physical_excess"] ?? false) === true
+                        || (array_key_exists("sensor_conta_na_meta_origem", $data)
+                            && !filter_var($data["sensor_conta_na_meta_origem"], FILTER_VALIDATE_BOOLEAN))) {
+                        $pdo->prepare(
+                            "UPDATE eventos_sensor s JOIN leituras l ON l.sensor_event_id = s.id
+                             SET s.conta_na_meta_origem = 0, s.conta_na_meta = 0
+                             WHERE l.id = :id AND l.company_id = :company_id",
+                        )->execute(["id" => (int) $replacedReadingId, "company_id" => $companyId]);
+                        ServicoPausasCarregamento::reclassificarPassagens($pdo, $replacementLoadingId);
                     }
                     if ($replacementResult !== "SEM_LEITURA") {
                         $pdo->prepare(
