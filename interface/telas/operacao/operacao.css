@@ -1344,8 +1344,9 @@ body.work-page:has(.work-operation-screen) .work-screen-header {
    altura da janela, em qualquer resolução. Antes a área era calculada com uma
    altura fixa (100dvh - 150px) que não contava o cabeçalho; em 1024x768,
    1280x720, 1366x768 e 1440x900 o botão "Desligar esteira" ficava para fora da
-   tela. Agora a lista de itens rola por dentro e os botões de comando têm o
-   mesmo formato em toda tela (até 200 px de altura, encolhem só se faltar espaço). */
+   tela. Agora a lista de itens rola por dentro e os botões de comando mantêm a
+   mesma proporção em toda tela: crescem e diminuem junto com a altura da
+   janela (24% dela, entre 110 e 320 px) e encolhem se faltar espaço. */
 @media (min-width: 960px) and (min-height: 680px) {
   body.work-page:has(.work-operation-screen) { height: 100dvh; min-height: 0; overflow: hidden; }
   body.work-page:has(.work-operation-screen) .shell { height: 100dvh; min-height: 0; }
@@ -1358,6 +1359,6 @@ body.work-page:has(.work-operation-screen) .work-screen-header {
   body.work-page:has(.work-operation-screen) .work-machine-panel { min-height: 0; height: auto; max-height: none; overflow: hidden; }
   body.work-page:has(.work-operation-screen) .work-items-panel { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
   body.work-page:has(.work-operation-screen) .work-item-progress-list { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; }
-  body.work-page:has(.work-operation-screen) .work-machine-controls .work-routine-controls { grid-template-rows: none; grid-auto-rows: minmax(0, 200px); align-content: start; min-height: 0; }
+  body.work-page:has(.work-operation-screen) .work-machine-controls .work-routine-controls { grid-template-rows: none; grid-auto-rows: minmax(0, clamp(110px, 24dvh, 320px)); align-content: start; min-height: 0; }
   body.work-page:has(.work-operation-screen) .work-machine-controls .work-routine-controls .button { min-height: 0; height: auto; }
 }
