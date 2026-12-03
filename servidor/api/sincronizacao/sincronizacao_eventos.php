@@ -236,6 +236,9 @@ try {
             "CARREGAMENTO_DALA_VINCULADO",
             "ESTADO_CARREGAMENTO_ALTERADO",
             "CARREGAMENTO_FINALIZADO",
+            "CARREGAMENTO_CANCELADO",
+            "USUARIO_CRIADO",
+            "USUARIO_ATUALIZADO",
             "SENSOR_EVENTO_RECEBIDO",
             "LEITURA_REGISTRADA",
             "LEITURA_ERRO_SUBSTITUIDA",
@@ -431,6 +434,70 @@ try {
                     $manifestFinalized,
                 );
                 $entityId = $loadingId;
+            }
+        }
+
+        if ($action === "CARREGAMENTO_CANCELADO") {
+            // Carregamento cancelado no PC (romaneio cancelado com carga em
+            // andamento): fecha também no Central, senão fica ativo para sempre.
+            $remoteLoadingId = filter_var($data["remote_carregamento_id"] ?? null, FILTER_VALIDATE_INT);
+            $loadingId = $resolveLoadingId(
+                $companyId,
+                $remoteLoadingId !== false && $remoteLoadingId > 0 ? (int) $remoteLoadingId : 0,
+                (int) ($data["source_carregamento_id"] ?? $entityId),
+            );
+            if ($loadingId !== null) {
+                $loadingEventsRepository->finalizar($companyId, $loadingId);
+                $entityId = $loadingId;
+            }
+        }
+
+        if (in_array($action, ["USUARIO_CRIADO", "USUARIO_ATUALIZADO"], true)) {
+            // Login criado/alterado no PC passa a valer no Central (mesmo e-mail,
+            // mesmo hash de senha). Só perfis da empresa; nunca mexe em login de
+            // outra empresa nem no administrador da plataforma.
+            $userEmail = strtolower(trim((string) ($data["email"] ?? "")));
+            $userRole = strtoupper(trim((string) ($data["role"] ?? "")));
+            $userHash = (string) ($data["password_hash"] ?? "");
+            $userName = trim((string) ($data["name"] ?? ""));
+            if (filter_var($userEmail, FILTER_VALIDATE_EMAIL)
+                && in_array($userRole, ["ADMIN_EMPRESA", "USUARIO"], true)
+                && preg_match('/^\$2[aby]\$\d{2}\$[.\/A-Za-z0-9]{53}$/', $userHash) === 1) {
+                $findUser = $pdo->prepare("SELECT id, company_id FROM usuarios WHERE email = :email LIMIT 1 FOR UPDATE");
+                $findUser->execute(["email" => $userEmail]);
+                $existingUser = $findUser->fetch(PDO::FETCH_ASSOC);
+                $userActive = filter_var($data["active"] ?? true, FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
+                $mustChange = filter_var($data["must_change_password"] ?? false, FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
+                if ($existingUser === false) {
+                    $pdo->prepare(
+                        "INSERT INTO usuarios (company_id, name, email, password_hash, role, active, must_change_password)
+                         VALUES (:company_id, :name, :email, :password_hash, :role, :active, :must_change)",
+                    )->execute([
+                        "company_id" => $companyId,
+                        "name" => $userName !== "" ? $userName : $userEmail,
+                        "email" => $userEmail,
+                        "password_hash" => $userHash,
+                        "role" => $userRole,
+                        "active" => $userActive,
+                        "must_change" => $mustChange,
+                    ]);
+                    $entityId = (int) $pdo->lastInsertId();
+                } elseif ((int) ($existingUser["company_id"] ?? 0) === $companyId) {
+                    $pdo->prepare(
+                        "UPDATE usuarios SET name = :name, role = :role, active = :active,
+                             password_hash = :password_hash, must_change_password = :must_change
+                         WHERE id = :id AND company_id = :company_id",
+                    )->execute([
+                        "name" => $userName !== "" ? $userName : $userEmail,
+                        "role" => $userRole,
+                        "active" => $userActive,
+                        "password_hash" => $userHash,
+                        "must_change" => $mustChange,
+                        "id" => (int) $existingUser["id"],
+                        "company_id" => $companyId,
+                    ]);
+                    $entityId = (int) $existingUser["id"];
+                }
             }
         }
 

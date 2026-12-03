@@ -86,6 +86,16 @@ final class RepositorioPayloadSincronizacao
             return $payload;
         }
 
+        if (in_array($action, ["USUARIO_CRIADO", "USUARIO_ATUALIZADO"], true)) {
+            // Login criado ou alterado no PC: vai ao Central com o hash da senha
+            // (nunca a senha) para o mesmo usuário entrar no site e no PC.
+            $user = $this->buscarUsuario($companyId, $entityId);
+            if ($user !== null) {
+                $payload["data"] = array_merge($data, $user);
+            }
+            return $payload;
+        }
+
         if ($action === "RELATORIO_AUDITORIA_PUBLICADO") {
             $sourceManifestId = filter_var(
                 $data["source_romaneio_id"] ?? $entityId,
@@ -115,6 +125,7 @@ final class RepositorioPayloadSincronizacao
             "CARREGAMENTO_DALA_DESVINCULADO",
             "ESTADO_CARREGAMENTO_ALTERADO",
             "CARREGAMENTO_FINALIZADO",
+            "CARREGAMENTO_CANCELADO",
             "EXCESSO_DETECTADO",
             "PARADA_PRODUTO_INCORRETO",
             "REMOCAO_UNIDADE_E_PARADA_FISICA_CONFIRMADAS",
@@ -137,6 +148,31 @@ final class RepositorioPayloadSincronizacao
         }
 
         return $payload;
+    }
+
+    /** @return array<string,mixed>|null */
+    private function buscarUsuario(int $companyId, int $userId): ?array
+    {
+        if ($userId <= 0) {
+            return null;
+        }
+        $statement = $this->connection->prepare(
+            "SELECT email, name, role, active, password_hash, must_change_password
+             FROM usuarios WHERE id = :id AND company_id = :company_id LIMIT 1",
+        );
+        $statement->execute(["id" => $userId, "company_id" => $companyId]);
+        $user = $statement->fetch(PDO::FETCH_ASSOC);
+        if ($user === false) {
+            return null;
+        }
+        return [
+            "email" => (string) $user["email"],
+            "name" => (string) $user["name"],
+            "role" => (string) $user["role"],
+            "active" => (int) $user["active"] === 1,
+            "password_hash" => (string) $user["password_hash"],
+            "must_change_password" => (int) $user["must_change_password"] === 1,
+        ];
     }
 
     /** @return array<string,mixed>|null */
