@@ -1,6 +1,6 @@
 import { button, esc } from "../../js/funcoes/html.js";
-import { dataHora } from "../../js/funcoes/formato.js?v=202612020005";
-import { pageHeader } from "../../js/funcoes/view.js?v=202612020005";
+import { dataHora } from "../../js/funcoes/formato.js?v=202612020006";
+import { pageHeader } from "../../js/funcoes/view.js?v=202612020006";
 
 const roleLabel = {
   ADMIN_EMPRESA: "Administrador",

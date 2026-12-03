@@ -1,4 +1,4 @@
-import { ClienteApi } from "../api/ClienteApi.js?v=202612020005";
+import { ClienteApi } from "../api/ClienteApi.js?v=202612020006";
 
 const state = {
   offsetMs: 0,
