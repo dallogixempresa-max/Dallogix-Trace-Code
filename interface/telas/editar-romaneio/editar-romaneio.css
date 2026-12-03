@@ -1,5 +1,6 @@
 /* Estilos da tela editar-romaneio; a base responsiva é compartilhada. */
 @import url("/css/responsive.css");
+@import url("/css/consistencia.css");
 
 #manifest-items .product-picker-search {
   min-width: 0;

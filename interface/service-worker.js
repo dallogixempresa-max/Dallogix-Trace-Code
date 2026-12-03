@@ -90,6 +90,7 @@ const SHELL = [
   "/css/light-theme.css",
   "/css/auth.css",
   "/css/responsive.css",
+  "/css/consistencia.css",
   "/css/dalas-screen.css",
   "/css/sistema-design.css",
   "/js/aplicacao.js",

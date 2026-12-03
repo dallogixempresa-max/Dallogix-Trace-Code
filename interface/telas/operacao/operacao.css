@@ -1,5 +1,6 @@
 /* Tela de operação: acompanhamento do romaneio e comandos da Dala. */
 @import url("/css/responsive.css?v=202612020006");
+@import url("/css/consistencia.css?v=202612020006");
 
 /* A tela trabalha com três blocos claros: cabeçalho, acompanhamento e controle.
    Todas as regras ficam escopadas para não alterar as demais telas. */
@@ -14,12 +15,6 @@ body.work-page:has(.work-operation-screen) .topbar {
 
 body.work-page:has(.work-operation-screen) .topbar h1 {
   font-size: clamp(1.15rem, 1.45vw, 1.55rem);
-}
-
-body.work-page:has(.work-operation-screen) .topbar .local {
-  min-height: 30px;
-  padding: 6px 10px;
-  font-size: 12px;
 }
 
 body.work-page:has(.work-operation-screen) .work-operation-screen {
@@ -1361,4 +1356,11 @@ body.work-page:has(.work-operation-screen) .work-screen-header {
   body.work-page:has(.work-operation-screen) .work-item-progress-list { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; }
   body.work-page:has(.work-operation-screen) .work-machine-controls .work-routine-controls { grid-template-rows: none; grid-auto-rows: minmax(0, clamp(110px, 24dvh, 320px)); align-content: start; min-height: 0; }
   body.work-page:has(.work-operation-screen) .work-machine-controls .work-routine-controls .button { min-height: 0; height: auto; }
+}
+
+/* O código do produto não quebra no meio ("228/4") e não encolhe. */
+body.work-page:has(.work-operation-screen) .work-item-identity code {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  overflow-wrap: normal;
 }

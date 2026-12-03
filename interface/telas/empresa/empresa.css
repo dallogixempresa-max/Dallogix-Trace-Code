@@ -1,5 +1,6 @@
 /* Estilos da tela empresa; a base responsiva é compartilhada. */
 @import url("/css/responsive.css");
+@import url("/css/consistencia.css");
 
 .company-detail-header {
   align-items: flex-start;

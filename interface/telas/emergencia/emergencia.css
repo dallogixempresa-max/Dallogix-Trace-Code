@@ -1,5 +1,6 @@
 /* Estilos da tela emergencia; a base responsiva é compartilhada. */
 @import url("/css/responsive.css");
+@import url("/css/consistencia.css");
 
 .emergency {
   width: min(1080px, 100%);

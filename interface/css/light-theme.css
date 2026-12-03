@@ -4026,14 +4026,6 @@ textarea {
   padding: 7px 12px;
 }
 
-.nav-item[data-page="dalas"] .nav-icon {
-  background: url("../assets/branding/conveyor.png") center / contain no-repeat;
-}
-
-.nav-item[data-page="dalas"] .nav-icon svg {
-  visibility: hidden;
-}
-
 .sidebar-toggle {
   width: 64px;
   height: 64px;
