@@ -62,7 +62,7 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
                       WHERE ri.romaneio_id = r.id AND ri.company_id = r.company_id
                         AND ri.id = (SELECT MIN(ri4.id) FROM romaneio_itens ri4
                                      WHERE ri4.romaneio_id = r.id AND ri4.product_id = ri.product_id)), 0) AS loaded_quantity,
-                    COALESCE((SELECT COUNT(*) FROM eventos_sensor s JOIN carregamentos c5 ON c5.id = s.carregamento_id WHERE c5.romaneio_id = r.id AND c5.company_id = r.company_id AND s.conta_na_meta = 1), 0) AS detected_quantity,
+                    COALESCE((SELECT COUNT(*) FROM eventos_sensor s JOIN carregamentos c5 ON c5.id = s.carregamento_id WHERE c5.romaneio_id = r.id AND c5.company_id = r.company_id AND s.conta_na_meta = 1 AND EXISTS (SELECT 1 FROM leituras lc WHERE lc.sensor_event_id = s.id AND lc.conta_na_meta = 1)), 0) AS detected_quantity,
                     (SELECT COUNT(*) FROM carregamentos c6 WHERE c6.romaneio_id = r.id AND c6.company_id = r.company_id) AS loading_count,
                     (SELECT COUNT(*) FROM solicitacoes_imagens_evidencia i JOIN carregamentos c7 ON c7.id = i.carregamento_id WHERE c7.romaneio_id = r.id AND c7.company_id = r.company_id AND i.status IN ('PENDENTE','CAPTURANDO')) AS pending_evidence_count,
                     (SELECT c8.id FROM carregamentos c8 WHERE c8.romaneio_id = r.id AND c8.company_id = r.company_id AND c8.state <> 'FINALIZADO' AND r.status NOT IN ('FINALIZADO', 'CANCELADO') ORDER BY c8.id DESC LIMIT 1) AS active_loading_id

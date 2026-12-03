@@ -11,6 +11,9 @@ export class ServicoLeiturasOperacionais {
     loadPendingReadings,
     onScannerRefreshError = () => {},
     createEventId = () => globalThis.crypto?.randomUUID?.() || "",
+    guardarOperacaoOffline = null,
+    agendarEnvioPendencias = () => {},
+    temLeiturasNaFila = async () => false,
   }) {
     this.api = api;
     this.state = state;
@@ -23,6 +26,9 @@ export class ServicoLeiturasOperacionais {
     this.reloadPendingReadings = loadPendingReadings;
     this.createEventId = createEventId;
     this.onScannerRefreshError = onScannerRefreshError;
+    this.guardarOperacaoOffline = guardarOperacaoOffline;
+    this.agendarEnvioPendencias = agendarEnvioPendencias;
+    this.temLeiturasNaFila = temLeiturasNaFila;
   }
 
   async loadPendingReadings(page = this.state.pendingReadingsPage) {
@@ -52,9 +58,15 @@ export class ServicoLeiturasOperacionais {
     return this.state.pendingReadings;
   }
 
-  async registerScannerReading(rawBarcode, scannerReceivedAtEpochMs = Date.now()) {
-    const loadingId = Number(this.state.loadingId) || 0;
-    if (!loadingId || !["CARREGANDO", "FINALIZANDO", "PAUSADO"].includes(this.state.operationalState)) {
+  async registerScannerReading(rawBarcode, scannerReceivedAtEpochMs = Date.now(), cargaDaCaptura = null) {
+    // Modo leitor (PDV): o resultado do leitor é a saca e não há pulso que a
+    // conte depois. A tela já aceitou a captura (operação ativa na hora da
+    // leitura); ela vai para a carga da captura mesmo que o estado ou a carga da
+    // tela mudem antes do envio. O servidor decide pela hora da captura (conta,
+    // excesso ou "Leituras sem passagem"), então nada é descartado aqui.
+    const modoLeitor = this.state.scannerLinkMode === "leitor";
+    const loadingId = (modoLeitor && Number(cargaDaCaptura)) || Number(this.state.loadingId) || 0;
+    if (!loadingId || (!modoLeitor && !["CARREGANDO", "FINALIZANDO", "PAUSADO"].includes(this.state.operationalState))) {
       throw new Error("Não há carregamento ativo para associar a leitura do leitor.");
     }
 
@@ -68,35 +80,92 @@ export class ServicoLeiturasOperacionais {
     }
 
     const receivedAt = Number(scannerReceivedAtEpochMs) || Date.now();
+    const body = JSON.stringify({
+      carregamento_id: loadingId,
+      barcode,
+      scanner_received_at_epoch_ms: receivedAt,
+    });
+    // Falha de rede, timeout, 5xx, 429 esgotado e sessão/CSRF vencidos (401/419)
+    // não podem perder a leitura: ela vai para a fila offline durável
+    // (IndexedDB) com o MESMO X-Trace-Offline-ID do primeiro envio; o servidor
+    // deduplica o reenvio.
+    const leitorConta = modoLeitor && typeof this.guardarOperacaoOffline === "function";
+    const guardarNaFila = async (motivo, { enviarAgora = false } = {}) => {
+      const offlineId = await this.guardarOperacaoOffline({
+        url: "/api/leituras.php",
+        method: "POST",
+        body,
+        eventId: offlineEventId,
+      });
+      // Atrás de outras leituras: a fila é enviada na hora, em ordem, para a
+      // saca da meta não esperar o próximo ciclo de reenvio (parada atrasada).
+      this.agendarEnvioPendencias({ imediato: enviarAgora });
+      return {
+        queued: true,
+        offline_id: offlineId,
+        offline_event_id: offlineEventId,
+        barcode,
+        motivo,
+      };
+    };
+    // Já há leitura esperando na fila: esta vai atrás, para manter a ordem das sacas.
+    if (leitorConta && await this.temLeiturasNaFila().catch(() => false)) {
+      return guardarNaFila("fila com leituras pendentes", { enviarAgora: true });
+    }
     // A passagem pode chegar ao servidor até ~1,5 s depois da detecção quando
     // um deadlock faz o Node-RED reenviá-la. Espere até 3 s contados da
     // captura, não do início do envio: uma captura que ficou na fila atrás de
     // outra tenta por no máximo 200 ms e libera a fila, sem atrasar as
     // leituras seguintes. O servidor associa pelo horário da captura.
     const startedAt = Date.now();
-    const associationDeadline = Math.max(startedAt + 200, Math.min(receivedAt, startedAt) + 3000);
+    let associationDeadline = Math.max(startedAt + 200, Math.min(receivedAt, startedAt) + 3000);
+    let associationWaitApplied = false;
     let transientRetryCount = 0;
-    while (Number(this.state.loadingId) === loadingId) {
-      const response = await this.api.fetch("/api/leituras.php", {
-        method: "POST",
-        headers: {
-          ...this.jsonHeaders(),
-          "X-Trace-Offline-ID": offlineEventId,
-        },
-        body: JSON.stringify({
-          carregamento_id: loadingId,
-          barcode,
-          scanner_received_at_epoch_ms: receivedAt,
-        }),
-      });
+    let rateLimitedRetryCount = 0;
+    while (leitorConta || Number(this.state.loadingId) === loadingId) {
+      let response;
+      try {
+        response = await this.api.fetch("/api/leituras.php", {
+          method: "POST",
+          headers: {
+            ...this.jsonHeaders(),
+            "X-Trace-Offline-ID": offlineEventId,
+          },
+          body,
+        });
+      } catch (error) {
+        if (leitorConta) return guardarNaFila(error?.message || "sem resposta do servidor");
+        throw error;
+      }
 
       if (response.status === 409) {
         const body = await response.clone().json().catch(() => ({}));
         const waitingForPassage = body.error === "Leitura aguardando o evento de passagem do sensor M2052.";
+        // No modo "leitura antes do pulso" o M2052 só chega depois que a saca
+        // sai da área de leitura; o servidor informa quanto esperar.
+        const serverWaitMs = Number(body.association_wait_ms);
+        if (waitingForPassage && !associationWaitApplied && Number.isFinite(serverWaitMs) && serverWaitMs > 3000) {
+          associationWaitApplied = true;
+          associationDeadline = Math.max(associationDeadline, Math.min(receivedAt, startedAt) + Math.min(serverWaitMs, 15000));
+        }
         if (waitingForPassage && Date.now() < associationDeadline) {
-          await new Promise((resolve) => setTimeout(resolve, 100));
+          // 250 ms: com várias leituras na fila (enxurrada de ERROR) 100 ms
+          // estourava o limite de 10 requisições/s do nginx (429).
+          await new Promise((resolve) => setTimeout(resolve, 250));
           continue;
         }
+      }
+
+      // 429 do nginx (limite de requisições) não é resposta do Trace: espere e
+      // tente de novo com o mesmo identificador, sem perder a leitura.
+      if (response.status === 429 && rateLimitedRetryCount < 20) {
+        rateLimitedRetryCount++;
+        const retryAfterSeconds = Number(response.headers?.get?.("Retry-After"));
+        const waitMs = Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
+          ? Math.min(retryAfterSeconds * 1000, 2000)
+          : Math.min(250 * rateLimitedRetryCount, 1000);
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+        continue;
       }
 
       // A janela de associação só limita espera por um evento M2052 ainda não
@@ -112,6 +181,9 @@ export class ServicoLeiturasOperacionais {
         }
       }
 
+      if (leitorConta && (response.status >= 500 || [401, 408, 419, 429].includes(response.status))) {
+        return guardarNaFila(`HTTP ${response.status}`);
+      }
       const result = await this.jsonResponse(response, "Não foi possível registrar a leitura do leitor.");
       if (Number(this.state.loadingId) === loadingId) {
         try {
@@ -122,6 +194,8 @@ export class ServicoLeiturasOperacionais {
       }
       return result.data;
     }
+    // Outros modos: a carga trocou durante as novas tentativas. (No modo leitor
+    // o envio segue para a carga da captura e não sai do laço por aqui.)
     return null;
   }
 

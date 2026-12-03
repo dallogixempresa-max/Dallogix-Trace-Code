@@ -97,6 +97,9 @@ export class ServicoCarregamentoAtivo {
   async _load(selectedId = this.state.selectedLoadingId) {
     const response = await this.api.fetch("/api/carregamentos.php");
     const result = await this.jsonResponse(response, "Não foi possível carregar o carregamento ativo.");
+    // Modo de vínculo do leitor no servidor; no modo "leitor" a leitura que não
+    // chega ao servidor vai para a fila offline em vez de se perder.
+    if (typeof result.scanner_link_mode === "string") this.state.scannerLinkMode = result.scanner_link_mode;
     const loadings = Array.isArray(result.data) ? result.data : [];
     const loading = this.applyListFromStore(loadings, selectedId);
     if (this.state.loadingId) await this.loadCommandStatus(this.state.loadingId);
@@ -217,7 +220,7 @@ export class ServicoCarregamentoAtivo {
     this.lastServerScannerReadAt = serverScannerReadAt;
     // RECEBIDO: captura ainda aguardando a passagem; o visor mantém o código
     // em vez de voltar à leitura anterior durante a espera.
-    const localPendingReading = ["RECEBIDO", "SEM_PASSAGEM", "AGUARDANDO_PASSAGEM"].includes(this.state.latestScannerReading?.result);
+    const localPendingReading = ["RECEBIDO", "SEM_PASSAGEM", "AGUARDANDO_PASSAGEM", "GUARDADA"].includes(this.state.latestScannerReading?.result);
     if (newServerReading || !localPendingReading) {
       this.state.latestScannerReading = loading.last_scanner_read_at
         ? (() => {

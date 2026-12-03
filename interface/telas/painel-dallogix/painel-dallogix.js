@@ -1,6 +1,6 @@
 import { esc } from "../../js/funcoes/html.js";
-import { dataHora, numero } from "../../js/funcoes/formato.js?v=202612010001";
-import { companyGrid, pageHeader } from "../../js/funcoes/view.js?v=202612010001";
+import { dataHora, numero } from "../../js/funcoes/formato.js?v=202612030101";
+import { companyGrid, pageHeader } from "../../js/funcoes/view.js?v=202612030101";
 
 export function masterHome(store) {
   const companies = Array.isArray(store.state.companies) ? store.state.companies : [];

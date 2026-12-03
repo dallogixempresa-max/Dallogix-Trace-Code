@@ -1,5 +1,6 @@
 /* Estilos da tela configuracoes; a base responsiva é compartilhada. */
-@import url("/css/responsive.css?v=202612010001");
+@import url("/css/responsive.css?v=202612030101");
+@import url("/css/consistencia.css?v=202612030101");
 
 .settings-device-status-panel {
   overflow: hidden;
@@ -298,5 +299,23 @@
 
   .settings-device-status-detail {
     max-width: 120px;
+  }
+}
+
+/* Cartões de dispositivo em telas até 1100px: o resultado desce para a linha
+   de baixo, alinhado à esquerda, em vez de espremer o nome palavra por palavra. */
+@media (max-width: 1100px) {
+  .settings-device-status-card {
+    flex-wrap: wrap;
+  }
+
+  .settings-device-status-identity {
+    flex: 1 1 100%;
+  }
+
+  .settings-device-status-result {
+    flex: 1 1 100%;
+    align-items: flex-start;
+    text-align: left;
   }
 }

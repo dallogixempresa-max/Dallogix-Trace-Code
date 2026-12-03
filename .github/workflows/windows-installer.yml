@@ -132,7 +132,7 @@ jobs:
           retention-days: 14
 
   validate-release-ref:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.repository == 'dallogixempresa-max/Dallogix-Trace-Code' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -153,7 +153,7 @@ jobs:
           git merge-base --is-ancestor refs/remotes/origin/production "$GITHUB_SHA"
 
   preflight-updater-signing:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.repository == 'dallogixempresa-max/Dallogix-Trace-Code' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-2022
     environment: production-release
     needs: validate-release-ref
@@ -167,7 +167,7 @@ jobs:
         run: ./implantacao/windows/Test-TraceUpdaterSigningPrerequisites.ps1
 
   deploy-production:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.repository == 'dallogixempresa-max/Dallogix-Trace-Code' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: preflight-updater-signing
     runs-on: ubuntu-24.04
     concurrency:
@@ -225,7 +225,7 @@ jobs:
           rm -f "$HOME/.ssh/trace-production"
 
   validate-release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.repository == 'dallogixempresa-max/Dallogix-Trace-Code' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: deploy-production
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -257,7 +257,7 @@ jobs:
           git push origin "$GITHUB_SHA:refs/heads/production"
 
   publish-release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.repository == 'dallogixempresa-max/Dallogix-Trace-Code' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: validate-release
     runs-on: windows-2022
     environment: production-release

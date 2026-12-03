@@ -1,5 +1,6 @@
 /* Estilos da tela produtos; a base responsiva é compartilhada. */
 @import url("/css/responsive.css");
+@import url("/css/consistencia.css");
 
 .product-status-field {
   align-content: start;

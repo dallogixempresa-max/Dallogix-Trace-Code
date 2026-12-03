@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
 require_once __DIR__ . "/../operacoes/temporizacao_leitor.php";
+require_once __DIR__ . "/../operacoes/modo_leitor.php";
 require_once __DIR__ . "/../../src/Aplicacao/RelatorioAuditoriaPdf.php";
 require_once __DIR__ . "/../../src/Aplicacao/FontesEvidenciasRelatorio.php";
 require_once __DIR__ . "/../../src/Aplicacao/ConferidorEvidenciasRelatorio.php";
@@ -473,6 +474,14 @@ if ($loadIds !== []) {
                 EXISTS (SELECT 1 FROM leituras l
                         WHERE l.sensor_event_id = eventos_sensor.id
                           AND l.result = 'EXCESSO') AS produto_excedente,
+                -- Passagem já classificada como carga (mesma regra da tela da
+                -- operação): o pulso ainda sem resultado do leitor pode ser saca a
+                -- mais ou fora do romaneio e não entra na contagem.
+                EXISTS (SELECT 1 FROM leituras l
+                        WHERE l.sensor_event_id = eventos_sensor.id
+                          AND l.conta_na_meta = 1) AS classificada_na_carga,
+                EXISTS (SELECT 1 FROM leituras l
+                        WHERE l.sensor_event_id = eventos_sensor.id) AS tem_leitura,
                 CAST(ROUND(UNIX_TIMESTAMP(detected_at) * 1000) AS UNSIGNED) AS server_detected_at_epoch_ms
          FROM eventos_sensor WHERE carregamento_id IN ({$placeholders})",
     );
@@ -533,6 +542,14 @@ if ($loadIds !== []) {
             $sackReferencesByEvent[(int) $passage["id"]] = "$reason · não contabilizada";
             continue;
         }
+        if ((int) $passage["classificada_na_carga"] !== 1) {
+            // Sem leitura ligada ainda: fica fora de "Sacas detectadas" e da
+            // numeração até o leitor dizer se é carga, excesso ou divergência.
+            $sackReferencesByEvent[(int) $passage["id"]] = (int) $passage["tem_leitura"] === 1
+                ? "Passagem fora da carga · não contabilizada"
+                : "Leitura em processamento · não contabilizada";
+            continue;
+        }
         $passageNumbers[$loadingId] = ($passageNumbers[$loadingId] ?? 0) + 1;
         $operationSummary["passages"]++;
         // "Carga N" só quando o romaneio tem mais de uma carga.
@@ -551,12 +568,12 @@ if ($loadIds !== []) {
             $operationSummary["valid_readings"] = (int) $readingCount["quantity"];
         }
     }
-    // Produto incorreto (fora do romaneio ou código não cadastrado) é retirado
-    // da carga: aparece listado abaixo, mas não entra no total de leituras.
+    // Produto incorreto (fora do romaneio ou código não cadastrado) e saca a
+    // mais são retirados da carga: aparecem listados, mas não entram no total.
     $scannerCount = $pdo->prepare(
         "SELECT COUNT(*) FROM leituras
          WHERE carregamento_id IN ({$placeholders}) AND barcode IS NOT NULL
-           AND result IN ('VALIDO', 'EXCESSO')",
+           AND result = 'VALIDO' AND conta_na_meta = 1",
     );
     $scannerCount->execute($loadIds);
     $operationSummary["scanner_readings"] = (int) $scannerCount->fetchColumn();
@@ -687,6 +704,9 @@ if ($loadIds !== []) {
            ON r.carregamento_id = i.carregamento_id AND r.reason = i.reason
           AND (i.path LIKE CONCAT('%keyence-', r.id, '-%') OR i.path LIKE CONCAT('%capture-', r.id, '-%'))
          WHERE i.carregamento_id IN ({$placeholders}) AND i.reason <> 'NORMAL'
+           -- Foto de um ERROR depois substituído por código válido na mesma saca:
+           -- a solicitação foi DESCARTADA e a foto fica fora do relatório.
+           AND (r.id IS NULL OR r.status <> 'DESCARTADA')
            AND (i.reason <> 'EXCESSO'
              OR COALESCE(l.sensor_event_id, r.sensor_event_id) IS NULL
              OR EXISTS (
@@ -993,6 +1013,14 @@ $report->escreverParagrafo(
     "Scanner: {$scannerReadings} leitura(s) com código na carga · " .
     "Excesso com foto: {$excessImages} de {$excesses} passagem(ns).",
 );
+// Modo leitor (PDV): cada resultado do leitor é uma saca e o pulso M2052 é só
+// conferência (pulsos_conferencia). A linha compara os dois totais; não entra
+// em nenhum cartão, falha ou foto. Sacas do leitor inclui excesso e divergência.
+$conferencePulses = $loadIds !== [] ? trace_reader_conference_pulse_count($pdo, $loadIds) : null;
+if ($conferencePulses !== null && ($conferencePulses > 0 || trace_scanner_link_mode() === "leitor")) {
+    $readerBags = count($passages ?? []);
+    $report->escreverParagrafo("Pulsos do CLP (conferência): {$conferencePulses} · Sacas do leitor: {$readerBags}");
+}
 $report->escreverTitulo("Falhas de leitura do código de barras");
 if ($noReadRows === []) {
     $report->escreverParagrafo("Nenhuma falha sem leitura foi registrada nesta operação.");
@@ -1120,6 +1148,7 @@ if ($divergences === []) {
 if ($occurrences !== []) {
     $occurrenceLabels = [
         "FALHA_SEM_LEITURA" => "Falha na leitura do código de barras",
+        "LEITURA_ERRO_SUBSTITUIDA" => "ERROR do leitor substituído por código válido",
         "PRODUTO_INCORRETO" => "Produto incorreto",
         "SACA_RASGADA" => "Saca rasgada",
         "SACA_AVARIADA" => "Saca avariada",

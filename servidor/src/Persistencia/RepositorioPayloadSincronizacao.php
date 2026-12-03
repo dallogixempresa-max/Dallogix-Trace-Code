@@ -29,7 +29,7 @@ final class RepositorioPayloadSincronizacao
             return $payload;
         }
 
-        if ($action === "LEITURA_REGISTRADA") {
+        if ($action === "LEITURA_REGISTRADA" || $action === "LEITURA_ERRO_SUBSTITUIDA") {
             $sourceLoadingId = filter_var($data["carregamento_id"] ?? null, FILTER_VALIDATE_INT);
             if ($sourceLoadingId !== false && (int) $sourceLoadingId > 0) {
                 $remoteLoadingId = $this->buscarCarregamentoRemoto($companyId, (int) $sourceLoadingId);
@@ -37,15 +37,19 @@ final class RepositorioPayloadSincronizacao
                     $data["remote_carregamento_id"] = $remoteLoadingId;
                 }
             }
-            $sensorEventUuid = $this->buscarUuidEventoSensorDaLeitura($companyId, $entityId);
-            if ($sensorEventUuid !== null) {
-                $data["sensor_event_uuid"] = $sensorEventUuid;
+            $sensorEvent = $this->buscarEventoSensorDaLeitura($companyId, $entityId);
+            if ($sensorEvent !== null) {
+                $data["sensor_event_uuid"] = $sensorEvent["event_uuid"];
+                // Estado atual da passagem na origem. A saca a mais (excesso
+                // físico) sai da meta numa transação posterior à da passagem, que
+                // pode já ter ido ao Central contando; isto a tira de lá também.
+                $data["sensor_conta_na_meta_origem"] = $sensorEvent["conta_na_meta_origem"];
             }
             $payload["data"] = $data;
             return $payload;
         }
 
-        if ($action === "SENSOR_EVENTO_RECEBIDO") {
+        if ($action === "SENSOR_EVENTO_RECEBIDO" || $action === "PULSO_EXTRA_IGNORADO") {
             $sourceLoadingId = filter_var($data["carregamento_id"] ?? null, FILTER_VALIDATE_INT);
             if ($sourceLoadingId !== false && (int) $sourceLoadingId > 0) {
                 $remoteLoadingId = $this->buscarCarregamentoRemoto($companyId, (int) $sourceLoadingId);
@@ -86,6 +90,16 @@ final class RepositorioPayloadSincronizacao
             return $payload;
         }
 
+        if (in_array($action, ["USUARIO_CRIADO", "USUARIO_ATUALIZADO"], true)) {
+            // Login criado ou alterado no PC: vai ao Central com o hash da senha
+            // (nunca a senha) para o mesmo usuário entrar no site e no PC.
+            $user = $this->buscarUsuario($companyId, $entityId);
+            if ($user !== null) {
+                $payload["data"] = array_merge($data, $user);
+            }
+            return $payload;
+        }
+
         if ($action === "RELATORIO_AUDITORIA_PUBLICADO") {
             $sourceManifestId = filter_var(
                 $data["source_romaneio_id"] ?? $entityId,
@@ -115,6 +129,7 @@ final class RepositorioPayloadSincronizacao
             "CARREGAMENTO_DALA_DESVINCULADO",
             "ESTADO_CARREGAMENTO_ALTERADO",
             "CARREGAMENTO_FINALIZADO",
+            "CARREGAMENTO_CANCELADO",
             "EXCESSO_DETECTADO",
             "PARADA_PRODUTO_INCORRETO",
             "REMOCAO_UNIDADE_E_PARADA_FISICA_CONFIRMADAS",
@@ -137,6 +152,31 @@ final class RepositorioPayloadSincronizacao
         }
 
         return $payload;
+    }
+
+    /** @return array<string,mixed>|null */
+    private function buscarUsuario(int $companyId, int $userId): ?array
+    {
+        if ($userId <= 0) {
+            return null;
+        }
+        $statement = $this->connection->prepare(
+            "SELECT email, name, role, active, password_hash, must_change_password
+             FROM usuarios WHERE id = :id AND company_id = :company_id LIMIT 1",
+        );
+        $statement->execute(["id" => $userId, "company_id" => $companyId]);
+        $user = $statement->fetch(PDO::FETCH_ASSOC);
+        if ($user === false) {
+            return null;
+        }
+        return [
+            "email" => (string) $user["email"],
+            "name" => (string) $user["name"],
+            "role" => (string) $user["role"],
+            "active" => (int) $user["active"] === 1,
+            "password_hash" => (string) $user["password_hash"],
+            "must_change_password" => (int) $user["must_change_password"] === 1,
+        ];
     }
 
     /** @return array<string,mixed>|null */
@@ -322,21 +362,25 @@ final class RepositorioPayloadSincronizacao
             : null;
     }
 
-    private function buscarUuidEventoSensorDaLeitura(int $companyId, int $readingId): ?string
+    /** @return array{event_uuid:string,conta_na_meta_origem:bool}|null */
+    private function buscarEventoSensorDaLeitura(int $companyId, int $readingId): ?array
     {
         if ($readingId <= 0) {
             return null;
         }
         $statement = $this->connection->prepare(
-            "SELECT s.event_uuid
+            "SELECT s.event_uuid, s.conta_na_meta_origem
              FROM leituras l
              JOIN eventos_sensor s ON s.id = l.sensor_event_id
              WHERE l.id = :reading_id AND l.company_id = :company_id LIMIT 1",
         );
         $statement->execute(["reading_id" => $readingId, "company_id" => $companyId]);
-        $eventUuid = $statement->fetchColumn();
+        $event = $statement->fetch(PDO::FETCH_ASSOC);
 
-        return $eventUuid === false ? null : (string) $eventUuid;
+        return $event === false ? null : [
+            "event_uuid" => (string) $event["event_uuid"],
+            "conta_na_meta_origem" => (int) $event["conta_na_meta_origem"] === 1,
+        ];
     }
 
     /** @return array{event_uuid:string,detected_at:string,device_detected_at:?string,event_at_epoch_ms:?int,conta_na_meta:bool,debounce_ms:int}|null */

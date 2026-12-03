@@ -19,7 +19,7 @@ test("o texto inteiro vai ao servidor e a tela mostra só o código", async () =
   const { readFile } = await import("node:fs/promises");
   const app = await readFile(new URL("../interface/js/aplicacao.js", import.meta.url), "utf8");
   assert.match(app, /display\.textContent = shown \? separarTempoDeLeitura\(shown\)\.codigo/);
-  assert.match(app, /store\.registerScannerReading\(barcode, capturedAtEpochMs\)/);
+  assert.match(app, /store\.registerScannerReading\(barcode, capturedAtEpochMs, loadingId\)/);
   const leituras = await readFile(new URL("../servidor/api/operacoes/leituras.php", import.meta.url), "utf8");
   assert.match(leituras, /trace_split_scanner_read_time\(/);
   assert.match(leituras, /\$scannerReadTimeMs,\n\s*\);/);

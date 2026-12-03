@@ -89,9 +89,12 @@ $loadingPlannedQuantityStatement->execute([
     "truck_id" => $loading["truck_id"],
 ]);
 $loadingPlannedQuantity = (int) $loadingPlannedQuantityStatement->fetchColumn();
+// Só a passagem já classificada como carga conta: o pulso de uma saca a mais
+// ou fora do romaneio, ainda sem resultado do leitor, não libera a finalização.
 $loadingDetectedQuantityStatement = $pdo->prepare(
-    "SELECT COUNT(*) FROM eventos_sensor
-     WHERE carregamento_id = :loading_id AND equipment_id = :equipment_id AND conta_na_meta = 1",
+    "SELECT COUNT(*) FROM eventos_sensor s
+     WHERE s.carregamento_id = :loading_id AND s.equipment_id = :equipment_id AND s.conta_na_meta = 1
+       AND EXISTS (SELECT 1 FROM leituras lc WHERE lc.sensor_event_id = s.id AND lc.conta_na_meta = 1)",
 );
 $loadingDetectedQuantityStatement->execute([
     "loading_id" => $loadingId,

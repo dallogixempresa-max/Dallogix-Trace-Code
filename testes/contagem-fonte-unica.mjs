@@ -20,7 +20,9 @@ test("o contador por carregamento é incrementado na mesma transação da leitur
   assert.match(readingsEndpoint, /UPDATE carregamentos SET leituras_validas = leituras_validas \+ 1/);
   const begin = readingsEndpoint.indexOf("$pdo->beginTransaction();");
   const increment = readingsEndpoint.indexOf("SET leituras_validas = leituras_validas + 1");
-  const commit = readingsEndpoint.indexOf("$pdo->commit();");
+  // lastIndexOf: o modo leitor confirma antes a captura com a esteira parada,
+  // que não conta e não passa pelo contador.
+  const commit = readingsEndpoint.lastIndexOf("$pdo->commit();");
   assert.ok(begin !== -1 && increment !== -1 && commit !== -1);
   assert.ok(begin < increment && increment < commit);
 });
@@ -87,12 +89,12 @@ test("saca retirada por produto incorreto não entra em nenhum total de leituras
   const monitoramento = readFileSync(new URL("../servidor/src/Persistencia/RepositorioMonitoramento.php", import.meta.url), "utf8");
   const resumo = readFileSync(new URL("../servidor/api/operacoes/resumo_carregamento.php", import.meta.url), "utf8");
   const scannerCte = monitoramento.match(/leituras_scanner AS \(([\s\S]*?)GROUP BY l\.carregamento_id/)?.[1] || "";
-  assert.match(scannerCte, /l\.result IN \('VALIDO', 'EXCESSO'\)/);
+  assert.match(scannerCte, /l\.result = 'VALIDO' AND l\.conta_na_meta = 1/);
   assert.doesNotMatch(scannerCte, /PRODUTO_INCORRETO/);
   const reportScanner = reportEndpoint.match(/\$scannerCount = \$pdo->prepare\(([\s\S]*?)\);/)?.[1] || "";
-  assert.match(reportScanner, /result IN \('VALIDO', 'EXCESSO'\)/);
+  assert.match(reportScanner, /result = 'VALIDO' AND conta_na_meta = 1/);
   const summaryScanner = resumo.match(/\$data\["leituras_scanner"\] = \$count\(([\s\S]*?)\);/)?.[1] || "";
-  assert.match(summaryScanner, /result IN \('VALIDO', 'EXCESSO'\)/);
+  assert.match(summaryScanner, /result = 'VALIDO' AND conta_na_meta = 1/);
   for (const source of [monitoramento, reportEndpoint, resumo]) {
     assert.doesNotMatch(source, /result IN \('VALIDO', 'PRODUTO_INCORRETO', 'EXCESSO'\)/);
   }

@@ -29,7 +29,9 @@ const commandService = await readFile(
 const sensorEvents = await readFile(
   new URL("../servidor/api/operacoes/sensor_eventos.php", import.meta.url),
   "utf8",
-);
+)
+  // A meta foi para meta_carregamento.php (usada pelo pulso e pela leitura).
+  + await readFile(new URL("../servidor/api/operacoes/meta_carregamento.php", import.meta.url), "utf8");
 
 test("servidor registra divergências para o relatório e só exige atingir a meta física", () => {
   const exactQuotaGuard = finishEndpoint.indexOf("if ($loadingPlannedQuantity < 1 || $loadingDetectedQuantity < $loadingPlannedQuantity) {");

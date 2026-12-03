@@ -70,7 +70,7 @@ final class RepositorioLeituras
               AND l.carregamento_id = :loading_id
              WHERE a.company_id = :audit_company_id
                AND a.event_uuid = :event_uuid
-               AND a.action = 'LEITURA_REGISTRADA'
+               AND a.action IN ('LEITURA_REGISTRADA', 'LEITURA_ERRO_SUBSTITUIDA')
              LIMIT 1",
         );
         $statement->execute([

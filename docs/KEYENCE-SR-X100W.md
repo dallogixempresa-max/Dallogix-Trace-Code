@@ -86,7 +86,7 @@ Enquanto o Network Navigator estiver conectado ao SR-X, o leitor não pode usar 
 | `KEYENCE_IMAGE_ARCHIVE_MATCH_WINDOW_MS` | `1500` | Janela máxima entre o horário previsto de chegada à área do leitor e o horário do JPEG local. Correspondências próximas demais ficam pendentes. |
 | `TRACE_SENSOR_TO_READER_DISTANCE_M` | `0.125` | Valor inicial pela estimativa informada de 10 a 15 cm; confirmar fisicamente no configurador. |
 | `TRACE_SCANNER_NO_READ_TIMEOUT_MS` | `1500` | Espera adicional após o tempo estimado de transporte até o leitor. |
-| `KEYENCE_IMAGE_ARCHIVE_POLL_MS` | `2000` | Intervalo para procurar novas imagens na pasta local. |
+| `KEYENCE_IMAGE_ARCHIVE_POLL_MS` | `1000` | Intervalo para procurar novas imagens na pasta local. |
 | `KEYENCE_IMAGE_ARCHIVE_HOST_DIR` | `C:/Keyence/Falhas` | Origem no PC, montada em modo somente leitura. |
 | `KEYENCE_IMAGE_ARCHIVE_FALLBACK_HOST_DIR` | `C:/Windows X-Lite/Keyence/Falhas` | Pasta alternativa local do software Keyence, também montada somente para leitura. Uma foto encontrada em qualquer origem pode atender à solicitação da passagem. |
 | `KEYENCE_IMAGE_UNMATCHED_GRACE_MS` | `300000` | Tempo antes de avisar que há imagens mantidas na fila sem correspondência única. As imagens não são removidas por esse prazo. |
@@ -107,3 +107,14 @@ Enquanto o Network Navigator estiver conectado ao SR-X, o leitor não pode usar 
 O serviço possui testes locais de enquadramento TCP alternativo, parser de código, validação de correspondência temporal, login FTP, transferência de JPEG e integração com a fila `SEM_LEITURA`. Ainda é necessário validar com o equipamento real: AutoID em HID, entrada Ethernet na porta `9004`, Trace em primeiro plano, leitura automática no visor somente leitura, marcador `ERROR`, modo passivo FTP, resolução/tamanho máximo das imagens, latência da foto, relógios sincronizados, duas falhas próximas, reinício com fila local, perda de API, perda de FTP e geração do PDF final.
 
 O serviço continua desabilitado por padrão. No Windows, marcar `KEYENCE_ENABLED=1` sem preencher os dados obrigatórios interrompe a inicialização com uma mensagem de configuração; com os dados válidos, as portas são publicadas automaticamente no IP industrial indicado. Não considere a integração homologada até os testes físicos passarem. A página da KEYENCE Brasil disponibiliza o [Manual do Usuário da Série SR-X](https://www.keyence.com.br/support/user/barcode/sr-x/manual/) e as [especificações do SR-X100W](https://www.keyence.com/products/barcode/barcode-readers/sr-x/models/sr-x100w/).
+
+## CLP com pulso do M2052 depois da leitura
+
+Quando o CLP dá o pulso do M2052 só depois que a saca saiu da área de leitura
+(lógica testada na bancada de homologação em 02/12/2026), configure no `.env`
+local `TRACE_SCANNER_LINK_MODE=leitura_antes_do_pulso` e
+`TRACE_GOAL_STOP_DELAY_MS=0`. O código (ou `ERROR`) recebido pelo Wedge fica
+esperando e é ligado ao primeiro pulso M2052 que começar depois da captura. As
+regras completas estão em `docs/INTERFACE-CLP.md`, seção "Modo leitura antes do
+pulso". O leitor continua sendo disparado com o código já dentro do campo, como
+na instalação recomendada pela Keyence.

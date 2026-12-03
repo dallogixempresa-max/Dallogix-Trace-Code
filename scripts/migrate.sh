@@ -172,9 +172,13 @@ if [[ "$applied_count" == "0" && "$has_trace_schema" == "1" ]]; then
   done
 fi
 
+# Uma consulta só para saber o que já foi aplicado: conferir migration por
+# migration abria um "docker compose exec" por arquivo (~90) e, na VM pequena,
+# deixava o servidor uns 15 minutos em manutenção a cada deploy.
+applied_versions="$(mysql_query 'SELECT version FROM schema_migrations' | tr -d '\r')"
 for migration in "$migrations_dir"/[0-9][0-9][0-9]_*.sql; do
   version="$(basename "$migration" .sql)"
-  if [[ "$(mysql_query "SELECT COUNT(*) FROM schema_migrations WHERE version = '$version'" | tr -d '[:space:]')" == "1" ]]; then
+  if grep -Fxq -- "$version" <<< "$applied_versions"; then
     continue
   fi
   echo "Aplicando migration $version"

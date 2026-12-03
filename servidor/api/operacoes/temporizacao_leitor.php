@@ -87,6 +87,11 @@ function trace_scanner_timing(): array
  */
 function trace_goal_stop_release_in_ms(int $lastBagDetectedAtMs, ?int $nowMs = null): int
 {
+    // Modo "leitor" (PDV): a meta fecha quando o leitor já leu a saca N, então
+    // não há saca a esperar chegar ao leitor; o atraso só deixaria passar sacas a mais.
+    if (function_exists("trace_scanner_link_mode") && trace_scanner_link_mode() === "leitor") {
+        return 0;
+    }
     $delayMs = trace_scanner_timing()["goal_stop_delay_ms"];
     if ($delayMs < 1 || $lastBagDetectedAtMs < 1) {
         return 0;

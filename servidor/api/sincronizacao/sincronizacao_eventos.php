@@ -236,8 +236,13 @@ try {
             "CARREGAMENTO_DALA_VINCULADO",
             "ESTADO_CARREGAMENTO_ALTERADO",
             "CARREGAMENTO_FINALIZADO",
+            "CARREGAMENTO_CANCELADO",
+            "USUARIO_CRIADO",
+            "USUARIO_ATUALIZADO",
             "SENSOR_EVENTO_RECEBIDO",
             "LEITURA_REGISTRADA",
+            "LEITURA_ERRO_SUBSTITUIDA",
+            "PULSO_EXTRA_IGNORADO",
             "EXCESSO_DETECTADO",
             "PARADA_PRODUTO_INCORRETO",
             "REMOCAO_UNIDADE_E_PARADA_FISICA_CONFIRMADAS",
@@ -317,6 +322,16 @@ try {
                 $data,
             );
             $entityId = (int) $loading["id"];
+            // O PC pode reenviar CARREGAMENTO_PREPARADO depois do ROMANEIO_CANCELADO
+            // (fila fora de ordem). Sem isto o carregamento ficava "PREPARANDO" para
+            // sempre na central, contando como ativo e travando o deploy.
+            $cancelledManifest = $pdo->prepare(
+                "SELECT 1 FROM romaneios WHERE id = :id AND company_id = :company_id AND status = 'CANCELADO' LIMIT 1",
+            );
+            $cancelledManifest->execute(["id" => (int) $loading["manifest_id"], "company_id" => $companyId]);
+            if ($cancelledManifest->fetchColumn()) {
+                $loadingEventsRepository->finalizarPorRomaneio($companyId, (int) $loading["manifest_id"]);
+            }
             $mappings[] = [
                 "event_uuid" => $eventUuid,
                 "aggregate_type" => $entityType,
@@ -419,6 +434,70 @@ try {
                     $manifestFinalized,
                 );
                 $entityId = $loadingId;
+            }
+        }
+
+        if ($action === "CARREGAMENTO_CANCELADO") {
+            // Carregamento cancelado no PC (romaneio cancelado com carga em
+            // andamento): fecha também no Central, senão fica ativo para sempre.
+            $remoteLoadingId = filter_var($data["remote_carregamento_id"] ?? null, FILTER_VALIDATE_INT);
+            $loadingId = $resolveLoadingId(
+                $companyId,
+                $remoteLoadingId !== false && $remoteLoadingId > 0 ? (int) $remoteLoadingId : 0,
+                (int) ($data["source_carregamento_id"] ?? $entityId),
+            );
+            if ($loadingId !== null) {
+                $loadingEventsRepository->finalizar($companyId, $loadingId);
+                $entityId = $loadingId;
+            }
+        }
+
+        if (in_array($action, ["USUARIO_CRIADO", "USUARIO_ATUALIZADO"], true)) {
+            // Login criado/alterado no PC passa a valer no Central (mesmo e-mail,
+            // mesmo hash de senha). Só perfis da empresa; nunca mexe em login de
+            // outra empresa nem no administrador da plataforma.
+            $userEmail = strtolower(trim((string) ($data["email"] ?? "")));
+            $userRole = strtoupper(trim((string) ($data["role"] ?? "")));
+            $userHash = (string) ($data["password_hash"] ?? "");
+            $userName = trim((string) ($data["name"] ?? ""));
+            if (filter_var($userEmail, FILTER_VALIDATE_EMAIL)
+                && in_array($userRole, ["ADMIN_EMPRESA", "USUARIO"], true)
+                && preg_match('/^\$2[aby]\$\d{2}\$[.\/A-Za-z0-9]{53}$/', $userHash) === 1) {
+                $findUser = $pdo->prepare("SELECT id, company_id FROM usuarios WHERE email = :email LIMIT 1 FOR UPDATE");
+                $findUser->execute(["email" => $userEmail]);
+                $existingUser = $findUser->fetch(PDO::FETCH_ASSOC);
+                $userActive = filter_var($data["active"] ?? true, FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
+                $mustChange = filter_var($data["must_change_password"] ?? false, FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
+                if ($existingUser === false) {
+                    $pdo->prepare(
+                        "INSERT INTO usuarios (company_id, name, email, password_hash, role, active, must_change_password)
+                         VALUES (:company_id, :name, :email, :password_hash, :role, :active, :must_change)",
+                    )->execute([
+                        "company_id" => $companyId,
+                        "name" => $userName !== "" ? $userName : $userEmail,
+                        "email" => $userEmail,
+                        "password_hash" => $userHash,
+                        "role" => $userRole,
+                        "active" => $userActive,
+                        "must_change" => $mustChange,
+                    ]);
+                    $entityId = (int) $pdo->lastInsertId();
+                } elseif ((int) ($existingUser["company_id"] ?? 0) === $companyId) {
+                    $pdo->prepare(
+                        "UPDATE usuarios SET name = :name, role = :role, active = :active,
+                             password_hash = :password_hash, must_change_password = :must_change
+                         WHERE id = :id AND company_id = :company_id",
+                    )->execute([
+                        "name" => $userName !== "" ? $userName : $userEmail,
+                        "role" => $userRole,
+                        "active" => $userActive,
+                        "password_hash" => $userHash,
+                        "must_change" => $mustChange,
+                        "id" => (int) $existingUser["id"],
+                        "company_id" => $companyId,
+                    ]);
+                    $entityId = (int) $existingUser["id"];
+                }
             }
         }
 
@@ -673,6 +752,27 @@ try {
                 "sensor_event_uuid" => $sensorEventUuid,
                 "conta_na_meta" => $countsTowardPlan ? 1 : 0,
             ]);
+            // Leitura recebida antes da passagem que já disse que a origem tirou
+            // esta passagem da meta (saca a mais): vale mesmo se a passagem veio
+            // com a projeção anterior, ainda contando.
+            $excludeBySourceReading = $pdo->prepare(
+                "UPDATE eventos_sensor s
+                 SET s.conta_na_meta_origem = 0, s.conta_na_meta = 0
+                 WHERE s.id = :sensor_event_id AND EXISTS (
+                     SELECT 1 FROM leituras l
+                     JOIN logs_auditoria a
+                       ON a.company_id = l.company_id
+                      AND a.action IN ('LEITURA_REGISTRADA', 'LEITURA_ERRO_SUBSTITUIDA')
+                      AND a.entity_type = 'leitura' AND a.entity_id = l.id
+                     WHERE l.sensor_event_id = s.id AND l.company_id = :company_id
+                       AND (JSON_UNQUOTE(JSON_EXTRACT(a.metadata, '$.payload.data.physical_excess')) IN ('true', '1')
+                         OR JSON_UNQUOTE(JSON_EXTRACT(a.metadata, '$.payload.data.sensor_conta_na_meta_origem')) IN ('false', '0'))
+                 )",
+            );
+            $excludeBySourceReading->execute([
+                "sensor_event_id" => $sensorEventId,
+                "company_id" => $companyId,
+            ]);
             ServicoPausasCarregamento::reclassificarPassagens($pdo, $loadingId);
             $entityId = $sensorEventId;
         }
@@ -775,9 +875,26 @@ try {
                 ]);
                 $resolvedSensorEvent = $findSensorEvent->fetch(PDO::FETCH_ASSOC);
                 $sensorEventId = $resolvedSensorEvent === false ? null : (int) $resolvedSensorEvent["id"];
-                if ($resolvedSensorEvent !== false) {
-                    $readingCountsTowardPlan = in_array($readingResult, ["VALIDO", "SEM_LEITURA"], true)
-                        && (int) $resolvedSensorEvent["conta_na_meta"] === 1;
+                // Passagem ainda não recebida (fila fora de ordem): a leitura não
+                // conta até a passagem chegar e decidir. Sem isso a saca a mais
+                // entrava +1 e só depois saía da contagem do Central.
+                $readingCountsTowardPlan = $resolvedSensorEvent !== false
+                    && in_array($readingResult, ["VALIDO", "SEM_LEITURA"], true)
+                    && (int) $resolvedSensorEvent["conta_na_meta"] === 1;
+            }
+            // Saca a mais (excesso físico) ou passagem que a origem já tirou da
+            // meta: a origem decide isso depois de enviar a passagem, então a
+            // passagem pode ter chegado aqui contando. Ela sai da meta antes de a
+            // leitura ser gravada, para nunca somar no Central.
+            $passageExcludedAtSource = ($data["physical_excess"] ?? false) === true
+                || (array_key_exists("sensor_conta_na_meta_origem", $data)
+                    && !filter_var($data["sensor_conta_na_meta_origem"], FILTER_VALIDATE_BOOLEAN));
+            if ($passageExcludedAtSource) {
+                $readingCountsTowardPlan = false;
+                if ($sensorEventId !== null) {
+                    $pdo->prepare(
+                        "UPDATE eventos_sensor SET conta_na_meta_origem = 0, conta_na_meta = 0 WHERE id = :id",
+                    )->execute(["id" => $sensorEventId]);
                 }
             }
             $findSyncedReading = $pdo->prepare(
@@ -791,6 +908,17 @@ try {
             ]);
             $existingSyncedReading = $findSyncedReading->fetch(PDO::FETCH_ASSOC);
             $readingInserted = false;
+            // Reenvio do ERROR original depois de LEITURA_ERRO_SUBSTITUIDA: a
+            // leitura central já tem o código válido e continua sendo a mesma.
+            $replayOfReplacedError = $existingSyncedReading !== false
+                && $readingResult === "SEM_LEITURA" && $readingBarcode === null
+                && ($data["no_read"] ?? false) === true
+                && in_array((string) $existingSyncedReading["result"], ["VALIDO", "PRODUTO_INCORRETO"], true)
+                && (string) ($existingSyncedReading["barcode"] ?? "") !== "";
+            if ($replayOfReplacedError) {
+                $readingResult = (string) $existingSyncedReading["result"];
+                $readingBarcode = (string) $existingSyncedReading["barcode"];
+            }
             if ($existingSyncedReading !== false) {
                 if (
                     (int) $existingSyncedReading["carregamento_id"] !== $loadingId
@@ -919,6 +1047,137 @@ try {
                     "id" => $loadingId,
                     "company_id" => $readingCompanyId,
                 ]);
+            }
+        }
+
+        if ($action === "LEITURA_ERRO_SUBSTITUIDA") {
+            // O PC trocou na mesma leitura o ERROR (SEM_LEITURA) pelo código
+            // válido da mesma saca. A central aplica a troca na leitura da mesma
+            // passagem; sem essa leitura (ou já trocada) só registra a auditoria.
+            $replacementResult = strtoupper(trim((string) ($data["result"] ?? "")));
+            $replacementBarcode = trim((string) ($data["barcode"] ?? ""));
+            $replacementSensorUuid = trim((string) ($data["sensor_event_uuid"] ?? ""));
+            $sourceLoadingId = (int) ($data["carregamento_id"] ?? 0);
+            $remoteLoadingId = filter_var($data["remote_carregamento_id"] ?? null, FILTER_VALIDATE_INT);
+            $replacementLoadingId = in_array($replacementResult, ["VALIDO", "PRODUTO_INCORRETO"], true)
+                && $replacementBarcode !== ""
+                && preg_match('/^[a-f0-9-]{36}$/i', $replacementSensorUuid) === 1
+                ? $resolveLoadingId(
+                    $companyId,
+                    $remoteLoadingId !== false && $remoteLoadingId > 0 ? (int) $remoteLoadingId : 0,
+                    $sourceLoadingId,
+                )
+                : null;
+            if ($replacementLoadingId !== null) {
+                $findReplacedReading = $pdo->prepare(
+                    "SELECT l.id FROM leituras l
+                     JOIN eventos_sensor s ON s.id = l.sensor_event_id
+                     JOIN carregamentos c ON c.id = l.carregamento_id
+                     WHERE s.event_uuid = :event_uuid AND l.carregamento_id = :loading_id
+                       AND s.equipment_id = :equipment_id AND c.company_id = :company_id
+                       AND l.result = 'SEM_LEITURA' AND l.barcode IS NULL
+                     LIMIT 1 FOR UPDATE",
+                );
+                $findReplacedReading->execute([
+                    "event_uuid" => $replacementSensorUuid,
+                    "loading_id" => $replacementLoadingId,
+                    "equipment_id" => (int) $installationEquipmentId,
+                    "company_id" => $companyId,
+                ]);
+                $replacedReadingId = $findReplacedReading->fetchColumn();
+                if ($replacedReadingId !== false) {
+                    $replacementLookup = ValidadorCodigoBarras::normalizarDuplicacaoGtin($replacementBarcode);
+                    $replacementProductId = null;
+                    $sourceProductId = filter_var($data["product_id"] ?? null, FILTER_VALIDATE_INT);
+                    if ($sourceProductId !== false && $sourceProductId > 0) {
+                        $productStmt = $pdo->prepare(
+                            "SELECT id FROM produtos WHERE company_id = :company_id AND remote_product_id = :source_product_id LIMIT 1",
+                        );
+                        $productStmt->execute(["company_id" => $companyId, "source_product_id" => (int) $sourceProductId]);
+                        $resolvedProductId = $productStmt->fetchColumn();
+                        $replacementProductId = $resolvedProductId !== false ? (int) $resolvedProductId : null;
+                    }
+                    if ($replacementProductId === null) {
+                        $barcodeProduct = $pdo->prepare(
+                            "SELECT product_id FROM codigos_produtos WHERE company_id = :company_id AND barcode = :barcode LIMIT 1",
+                        );
+                        $barcodeProduct->execute(["company_id" => $companyId, "barcode" => $replacementLookup]);
+                        $resolvedProductId = $barcodeProduct->fetchColumn();
+                        $replacementProductId = $resolvedProductId !== false ? (int) $resolvedProductId : null;
+                    }
+                    // Mesma regra do LEITURA_REGISTRADA: VALIDO sem produto central não existe.
+                    if ($replacementResult === "VALIDO" && $replacementProductId === null) {
+                        $replacementResult = ValidadorCodigoBarras::codigoDecodificadoConfiavel($replacementLookup)
+                            ? "PRODUTO_INCORRETO"
+                            : "SEM_LEITURA";
+                    }
+                    // Mesma regra do LEITURA_REGISTRADA: a saca a mais que a origem
+                    // tirou da meta também fica fora dela aqui.
+                    if (($data["physical_excess"] ?? false) === true
+                        || (array_key_exists("sensor_conta_na_meta_origem", $data)
+                            && !filter_var($data["sensor_conta_na_meta_origem"], FILTER_VALIDATE_BOOLEAN))) {
+                        $pdo->prepare(
+                            "UPDATE eventos_sensor s JOIN leituras l ON l.sensor_event_id = s.id
+                             SET s.conta_na_meta_origem = 0, s.conta_na_meta = 0
+                             WHERE l.id = :id AND l.company_id = :company_id",
+                        )->execute(["id" => (int) $replacedReadingId, "company_id" => $companyId]);
+                        ServicoPausasCarregamento::reclassificarPassagens($pdo, $replacementLoadingId);
+                    }
+                    if ($replacementResult !== "SEM_LEITURA") {
+                        $pdo->prepare(
+                            "UPDATE leituras SET result = :result, barcode = :barcode, product_id = :product_id
+                             WHERE id = :id AND company_id = :company_id
+                               AND result = 'SEM_LEITURA' AND barcode IS NULL",
+                        )->execute([
+                            "result" => $replacementResult,
+                            "barcode" => $replacementBarcode,
+                            "product_id" => $replacementProductId,
+                            "id" => (int) $replacedReadingId,
+                            "company_id" => $companyId,
+                        ]);
+                        // Recalcula conta_na_meta das passagens e leituras e o contador de válidas.
+                        ServicoPausasCarregamento::reclassificarPassagens($pdo, $replacementLoadingId);
+                        $entityId = (int) $replacedReadingId;
+                    }
+                }
+            }
+        }
+
+        if ($action === "PULSO_EXTRA_IGNORADO") {
+            // Modo leitura_antes_do_pulso: o PC concluiu que esta passagem foi
+            // pulso extra do CLP (nenhum resultado do leitor). Ela sai da meta no
+            // Central; a linha fica para auditoria. Sem passagem, só registra.
+            $extraUuid = trim((string) ($data["event_uuid"] ?? ""));
+            $sourceLoadingId = (int) ($data["carregamento_id"] ?? 0);
+            $remoteLoadingId = filter_var($data["remote_carregamento_id"] ?? null, FILTER_VALIDATE_INT);
+            $extraLoadingId = preg_match('/^[a-f0-9-]{36}$/i', $extraUuid) === 1
+                ? $resolveLoadingId(
+                    $companyId,
+                    $remoteLoadingId !== false && $remoteLoadingId > 0 ? (int) $remoteLoadingId : 0,
+                    $sourceLoadingId,
+                )
+                : null;
+            if ($extraLoadingId !== null) {
+                $markExtra = $pdo->prepare(
+                    "UPDATE eventos_sensor s
+                     JOIN carregamentos c ON c.id = s.carregamento_id
+                     SET s.conta_na_meta_origem = 0, s.conta_na_meta = 0
+                     WHERE s.event_uuid = :event_uuid AND s.carregamento_id = :loading_id
+                       AND s.equipment_id = :equipment_id AND c.company_id = :company_id
+                       AND NOT EXISTS (
+                         SELECT 1 FROM leituras l
+                         WHERE l.sensor_event_id = s.id AND l.result IN ('VALIDO', 'PRODUTO_INCORRETO')
+                       )",
+                );
+                $markExtra->execute([
+                    "event_uuid" => $extraUuid,
+                    "loading_id" => $extraLoadingId,
+                    "equipment_id" => (int) $installationEquipmentId,
+                    "company_id" => $companyId,
+                ]);
+                if ($markExtra->rowCount() > 0) {
+                    ServicoPausasCarregamento::reclassificarPassagens($pdo, $extraLoadingId);
+                }
             }
         }
 

@@ -1,9 +1,9 @@
 import { button, esc } from "../../js/funcoes/html.js";
-import { numero } from "../../js/funcoes/formato.js?v=202612010001";
-import { rotuloComando, rotuloEstado } from "../../js/funcoes/rotulos.js?v=202612010001";
-import { resolverComandoAtual } from "../../js/funcoes/estado-comando.js?v=202612010001";
-import { pageHeader } from "../../js/funcoes/view.js?v=202612010001";
-import { motivoBloqueioFinalizacao, podeFinalizarCarregamento } from "../../js/funcoes/regras-carregamento.js?v=202612010001";
+import { numero } from "../../js/funcoes/formato.js?v=202612030101";
+import { rotuloComando, rotuloEstado } from "../../js/funcoes/rotulos.js?v=202612030101";
+import { resolverComandoAtual } from "../../js/funcoes/estado-comando.js?v=202612030101";
+import { pageHeader } from "../../js/funcoes/view.js?v=202612030101";
+import { motivoBloqueioFinalizacao, podeFinalizarCarregamento } from "../../js/funcoes/regras-carregamento.js?v=202612030101";
 
 function equipmentLabel(store) {
   if (store.state.equipmentCode && store.state.equipmentCode !== "—") {
@@ -229,10 +229,29 @@ export function workControlLocks(state, options = {}) {
   return motivosControles(estadoControles(state), options);
 }
 
+/**
+ * Ordem da lista "Itens do romaneio": em cima o que ainda está carregando
+ * (excedente, em andamento, pendente); o item que completou a quantidade desce
+ * para o fim. Dentro de cada grupo mantém a ordem original do romaneio.
+ */
+export function ordenarItensCarregamento(items) {
+  const grupo = (item) => {
+    const loaded = Number(item?.loaded_quantity) || 0;
+    const planned = Number(item?.planned_quantity) || 0;
+    if (planned > 0 && loaded > planned) return 0;
+    if (planned > 0 && loaded >= planned) return 3;
+    return loaded > 0 ? 1 : 2;
+  };
+  return items
+    .map((item, index) => ({ item, index, grupo: grupo(item) }))
+    .sort((a, b) => a.grupo - b.grupo || a.index - b.index)
+    .map(({ item }) => item);
+}
+
 function workControls(store) {
-  const loadingItems = Array.isArray(store.state.loadingItems)
+  const loadingItems = ordenarItensCarregamento(Array.isArray(store.state.loadingItems)
     ? store.state.loadingItems
-    : [];
+    : []);
   const detectedBags = Number(store.state.detectedBags) || 0;
   const plannedTotal = Number(store.state.planned) || 0;
   const validReadings = Number(store.state.loaded) || 0;

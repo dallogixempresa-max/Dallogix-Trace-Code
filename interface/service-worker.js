@@ -1,5 +1,5 @@
-const CACHE_NAME = "trace-shell-20261201-importacao-pdf-01";
-const APPLICATION_ASSET_VERSION = "202612010001";
+const CACHE_NAME = "trace-shell-20261203-telas-flexiveis-01";
+const APPLICATION_ASSET_VERSION = "202612030101";
 const PRECACHE_CONCURRENCY = 4;
 const SHELL = [
   "/",
@@ -90,6 +90,7 @@ const SHELL = [
   "/css/light-theme.css",
   "/css/auth.css",
   "/css/responsive.css",
+  "/css/consistencia.css",
   "/css/dalas-screen.css",
   "/css/sistema-design.css",
   "/js/aplicacao.js",

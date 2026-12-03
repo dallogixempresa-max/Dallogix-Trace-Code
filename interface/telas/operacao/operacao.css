@@ -1,5 +1,6 @@
 /* Tela de operação: acompanhamento do romaneio e comandos da Dala. */
-@import url("/css/responsive.css?v=202612010001");
+@import url("/css/responsive.css?v=202612030101");
+@import url("/css/consistencia.css?v=202612030101");
 
 /* A tela trabalha com três blocos claros: cabeçalho, acompanhamento e controle.
    Todas as regras ficam escopadas para não alterar as demais telas. */
@@ -14,12 +15,6 @@ body.work-page:has(.work-operation-screen) .topbar {
 
 body.work-page:has(.work-operation-screen) .topbar h1 {
   font-size: clamp(1.15rem, 1.45vw, 1.55rem);
-}
-
-body.work-page:has(.work-operation-screen) .topbar .local {
-  min-height: 30px;
-  padding: 6px 10px;
-  font-size: 12px;
 }
 
 body.work-page:has(.work-operation-screen) .work-operation-screen {
@@ -1265,4 +1260,107 @@ body.work-page:has(.work-operation-screen) .work-item-progress-values > strong {
   body.work-page:has(.work-operation-screen) .work-operation-layout.has-machine-controls {
     grid-template-columns: minmax(0, 1fr) clamp(230px, 24vw, 310px);
   }
+}
+
+/* O cabeçalho (voltar, título e "Finalizar romaneio") não pode encolher: a tela
+   é uma coluna flex de altura fixa e, com muitos itens no romaneio, o cabeçalho
+   (min-height: 0 em responsive.css) era espremido e o título/botões ficavam
+   sobrepostos ao painel de acompanhamento logo abaixo. */
+body.work-page:has(.work-operation-screen) .work-screen-header {
+  flex: 0 0 auto;
+}
+
+/* Cabeçalho em três colunas reais (voltar | título | finalizar): o botão
+   "Finalizar romaneio" deixa de ser posicionado por cima e não sobrepõe o
+   título em resolução nenhuma. No celular (até 620 px) vale o layout próprio. */
+@media (min-width: 621px) {
+  body.work-page:has(.work-operation-screen) .work-screen-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);
+    align-items: start;
+  }
+
+  body.work-page:has(.work-operation-screen) .work-header-actions {
+    grid-column: 1;
+    justify-self: start;
+    min-width: 0;
+  }
+
+  body.work-page:has(.work-operation-screen) .work-screen-heading {
+    grid-column: 2;
+    min-width: 0;
+  }
+
+  body.work-page:has(.work-operation-screen) .work-screen-heading h2 {
+    overflow-wrap: anywhere;
+  }
+
+  body.work-page:has(.work-operation-screen) .work-header-finish-actions {
+    position: static;
+    grid-column: 3;
+    justify-self: end;
+    width: min(100%, 420px);
+  }
+}
+
+/* Celular: "← Romaneios" e "Finalizar romaneio" na primeira linha, título na
+   segunda, sem posicionamento por cima (antes o botão invadia o título). */
+@media (max-width: 620px) {
+  body.work-page:has(.work-operation-screen) .work-screen-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    padding-top: 0;
+    gap: 8px;
+  }
+
+  body.work-page:has(.work-operation-screen) .work-header-actions {
+    position: static;
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: start;
+  }
+
+  body.work-page:has(.work-operation-screen) .work-header-finish-actions {
+    position: static;
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    width: 100%;
+  }
+
+  body.work-page:has(.work-operation-screen) .work-screen-heading {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+
+
+/* Tela de operação em computador (a partir de 960 x 680): ocupa exatamente a
+   altura da janela, em qualquer resolução. Antes a área era calculada com uma
+   altura fixa (100dvh - 150px) que não contava o cabeçalho; em 1024x768,
+   1280x720, 1366x768 e 1440x900 o botão "Desligar esteira" ficava para fora da
+   tela. Agora a lista de itens rola por dentro e os botões de comando mantêm a
+   mesma proporção em toda tela: crescem e diminuem junto com a altura da
+   janela (24% dela, entre 110 e 320 px) e encolhem se faltar espaço. */
+@media (min-width: 960px) and (min-height: 680px) {
+  body.work-page:has(.work-operation-screen) { height: 100dvh; min-height: 0; overflow: hidden; }
+  body.work-page:has(.work-operation-screen) .shell { height: 100dvh; min-height: 0; }
+  body.work-page:has(.work-operation-screen) .main { display: flex; flex-direction: column; height: 100dvh; min-height: 0; overflow: hidden; }
+  body.work-page:has(.work-operation-screen) .content { display: flex; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+  body.work-page:has(.work-operation-screen) #screen-root { display: flex; flex: 1 1 auto; min-height: 0; min-width: 0; }
+  body.work-page:has(.work-operation-screen) .work-operation-screen { flex: 1 1 auto; min-height: 0; height: auto; }
+  body.work-page:has(.work-operation-screen) .work-operation-layout { flex: 1 1 auto; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+  body.work-page:has(.work-operation-screen) .work-status-column,
+  body.work-page:has(.work-operation-screen) .work-machine-panel { min-height: 0; height: auto; max-height: none; overflow: hidden; }
+  body.work-page:has(.work-operation-screen) .work-items-panel { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  body.work-page:has(.work-operation-screen) .work-item-progress-list { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; }
+  body.work-page:has(.work-operation-screen) .work-machine-controls .work-routine-controls { grid-template-rows: none; grid-auto-rows: minmax(0, clamp(110px, 24dvh, 320px)); align-content: start; min-height: 0; }
+  body.work-page:has(.work-operation-screen) .work-machine-controls .work-routine-controls .button { min-height: 0; height: auto; }
+}
+
+/* O código do produto não quebra no meio ("228/4") e não encolhe. */
+body.work-page:has(.work-operation-screen) .work-item-identity code {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  overflow-wrap: normal;
 }

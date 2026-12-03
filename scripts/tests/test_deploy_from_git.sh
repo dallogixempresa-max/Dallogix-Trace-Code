@@ -67,6 +67,10 @@ case "$1" in
   describe)
     printf '%s\n' "$TRACE_TEST_VERSION"
     ;;
+  ls-files)
+    # O deploy torna legíveis os arquivos do checkout (nenhum no repositório falso).
+    [[ "$2" == -z ]]
+    ;;
   *) echo "unexpected git command: $*" >&2; exit 99 ;;
 esac
 EOF

@@ -1,5 +1,5 @@
-import { setFormFeedback } from "../componentes/form-feedback.js?v=202612010001";
-import { validarProduto } from "../utilitarios/Validadores.js?v=202612010001";
+import { setFormFeedback } from "../componentes/form-feedback.js?v=202612030101";
+import { validarProduto } from "../utilitarios/Validadores.js?v=202612030101";
 
 function definirBotoesDesabilitados(form, disabled) {
   form.querySelectorAll("button").forEach((button) => {

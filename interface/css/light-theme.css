@@ -4026,14 +4026,6 @@ textarea {
   padding: 7px 12px;
 }
 
-.nav-item[data-page="dalas"] .nav-icon {
-  background: url("../assets/branding/conveyor.png") center / contain no-repeat;
-}
-
-.nav-item[data-page="dalas"] .nav-icon svg {
-  visibility: hidden;
-}
-
 .sidebar-toggle {
   width: 64px;
   height: 64px;
@@ -6976,4 +6968,25 @@ body {
   .dala-reference-action {
     flex: 1 1 auto;
   }
+}
+
+/* Ícones com tamanho estável em qualquer resolução: a regra global
+   "svg { max-width: 100% }" (responsive.css) e os contêineres flex podiam
+   espremer o ícone até ficar minúsculo quando faltava espaço. O ícone não
+   encolhe; quem cede espaço é o texto ao lado. */
+.nav-icon,
+.nav-icon svg,
+.button svg,
+button svg,
+.badge svg,
+.status-icon,
+.status-icon svg {
+  flex-shrink: 0;
+}
+
+.nav-icon svg,
+.button svg,
+button svg,
+.badge svg {
+  max-width: none;
 }

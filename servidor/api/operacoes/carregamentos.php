@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
 require_once __DIR__ . "/../../src/Aplicacao/PoliticaVinculoDala.php";
 require_once __DIR__ . "/../../src/Aplicacao/ServicoMonitoramento.php";
+require_once __DIR__ . "/vinculo_leitor.php";
 
 use App\Aplicacao\ServicoMonitoramento;
 
@@ -19,7 +20,11 @@ $pdo = obter_conexao_banco();
 
 if ($_SERVER["REQUEST_METHOD"] === "GET") {
     $service = new ServicoMonitoramento($pdo);
-    responder_json(["data" => $service->carregamentosAtivos((int) $usuarioAtor["company_id"])]);
+    responder_json([
+        "data" => $service->carregamentosAtivos((int) $usuarioAtor["company_id"]),
+        // A tela usa para guardar a leitura do modo leitor na fila offline.
+        "scanner_link_mode" => trace_scanner_link_mode(),
+    ]);
 }
 
 if ($_SERVER["REQUEST_METHOD"] === "PATCH") {

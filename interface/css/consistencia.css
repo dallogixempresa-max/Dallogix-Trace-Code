@@ -1,0 +1,230 @@
+/* Camada final de consistência visual.
+   Carregada por último em todas as telas (importada logo depois de
+   responsive.css em cada telas/<tela>/<tela>.css). Garante que ícones, selos e
+   botões mantenham o mesmo tamanho e não fiquem um por cima do outro em
+   qualquer resolução. Regras com "html body" vencem as camadas antigas de
+   styles.css, light-theme.css e responsive.css sem precisar de !important. */
+
+/* Menu lateral: todos os ícones são do mesmo desenho (SVG de traço). O ícone
+   de Dalas era uma imagem PNG achatada, bem menor que os outros. */
+html body .sidebar .nav-item .nav-icon {
+  background: none;
+}
+
+html body .sidebar .nav-item .nav-icon svg {
+  visibility: visible;
+}
+
+html body .sidebar .nav-item .nav-text {
+  min-width: 0;
+}
+
+/* O bloco escuro do logo vai de borda a borda do menu: sem a faixa clara que
+   o espaço reservado para a barra de rolagem deixava à direita. */
+html body .sidebar {
+  scrollbar-gutter: auto;
+}
+
+/* Telas médias (761-1100px): menu mais estreito; o texto do item ocupa uma
+   linha só, como os outros ("Logs de erros" quebrava em duas). */
+@media (min-width: 761px) and (max-width: 1100px) {
+  html body .sidebar .nav-item {
+    font-size: 16px;
+  }
+
+  html body .sidebar .nav-item .nav-text {
+    white-space: nowrap;
+  }
+}
+
+/* Telas baixas: menu compacto para "Logs de erros", usuário e "Sair"
+   continuarem visíveis sem rolar o menu. */
+@media (min-width: 761px) and (max-height: 700px) {
+  html body .shell:not(.sidebar-collapsed) .sidebar:has(.nav-item:nth-of-type(5)) .brand {
+    height: auto;
+    min-height: 0;
+    padding-block: 10px;
+  }
+
+  html body .shell:not(.sidebar-collapsed) .sidebar:has(.nav-item:nth-of-type(5)) .brand img {
+    max-height: 52px;
+  }
+
+  html body .sidebar:has(.nav-item:nth-of-type(5)) .nav-item {
+    min-height: 34px;
+    padding-block: 4px;
+  }
+
+  html body .sidebar:has(.nav-item:nth-of-type(5)) .nav-label {
+    margin-top: 10px;
+    margin-bottom: 4px;
+  }
+}
+
+@media (min-width: 761px) and (max-height: 620px) {
+  html body .sidebar:has(.nav-item:nth-of-type(5)) .nav-item {
+    min-height: 32px;
+  }
+
+  html body .sidebar:has(.nav-item:nth-of-type(5)) .nav-label {
+    margin-top: 6px;
+    margin-bottom: 2px;
+  }
+
+  html body .sidebar:has(.nav-item:nth-of-type(5)) footer {
+    padding-top: 8px;
+    gap: 6px;
+  }
+}
+
+/* Selo "Servidor central online": um só formato em todas as telas.
+   A partir de 901px aparece inteiro; abaixo disso, só a bolinha. */
+@media (min-width: 901px) {
+  html body .topbar .local {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: auto;
+    height: 40px;
+    min-height: 40px;
+    padding: 0 14px;
+    overflow: visible;
+    font-size: 15px;
+    line-height: 1;
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 900px) {
+  html body .topbar .local {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    min-height: 30px;
+    padding: 0;
+    overflow: hidden;
+    font-size: 0;
+  }
+}
+
+html body .topbar .local i {
+  flex: 0 0 8px;
+  width: 8px;
+  height: 8px;
+  margin: 0;
+}
+
+/* Título da página (até 850px vira coluna): fica alinhado à esquerda com os
+   cartões, em vez de centralizado e recuado. */
+@media (min-width: 761px) and (max-width: 850px) {
+  html body .title-row,
+  html body .title-row.has-back {
+    align-items: flex-start;
+    text-align: left;
+  }
+
+  html body .title-row > div:first-child {
+    width: 100%;
+  }
+}
+
+/* Painéis lado a lado começam na mesma altura (a margem entre painéis
+   empilhados não vale dentro de grades). */
+html body .grid > .panel + .panel,
+html body .metrics > .panel + .panel,
+html body [class*="metrics"] > .panel + .panel {
+  margin-top: 0;
+}
+
+/* Botões dentro de cartões e tabelas não podem sair da área deles. */
+/* (!important: a regra geral de botões em responsive.css usa vários :not()
+   e tem especificidade maior que qualquer seletor razoável aqui.) */
+@media (max-width: 1100px) {
+  html body .dashboard-card-links .button {
+    min-width: 0 !important;
+    height: auto;
+    min-height: 46px;
+    padding-block: 8px;
+    white-space: normal !important;
+    line-height: 1.2;
+    text-align: center;
+  }
+}
+
+/* Botão dentro de tabela: mantém 112px, mas nunca fica mais largo que a
+   coluna (não sai da tabela nem do cartão). */
+html body table .button {
+  min-width: min(112px, 100%) !important;
+  max-width: 100%;
+}
+
+@media (max-width: 1279px) {
+  html body .manifests-table .button {
+    padding-inline: 10px !important;
+  }
+}
+
+/* Palavras não quebram no meio ("CARREGA/MENTO", "COMUNICAÇÃ/O"). */
+/* Cabeçalhos e rótulos de cartão: quando a palavra não cabe, quebra com
+   hífen na sílaba ("CARRE-GAMENTO") em vez de partir em qualquer letra. */
+html body th,
+html body .mobile-card-table tbody td::before {
+  -webkit-hyphens: auto;
+  hyphens: auto;
+}
+
+html body .badge {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+/* Valores de destaque dos cartões de empresa: 4 métricas em 4 colunas
+   (ou 2 em telas estreitas), sem a última cair sozinha embaixo. */
+html body .company-card-metrics {
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  row-gap: 14px;
+}
+
+/* Nome e código da Dala na tabela de alertas, um embaixo do outro. */
+html body .dala-identidade,
+html body .dala-identidade small {
+  display: block;
+}
+
+/* Login: em telas baixas a página rola inteira; o botão "Entrar no sistema"
+   nunca fica escondido dentro do cartão. */
+html body .login-card {
+  max-height: none;
+  overflow: visible;
+}
+
+html body .login-page {
+  height: auto;
+  min-height: 100dvh;
+}
+
+/* Tabela de romaneios em telas médias (901-1279px): as colunas dos botões
+   (Ações e Operação) ficam largas o bastante para o botão. Acima disso vale a
+   divisão original, que já tem espaço. */
+@media (min-width: 901px) and (max-width: 1279px) {
+  html body .manifests-table th:nth-child(1),
+  html body .manifests-table td:nth-child(1),
+  html body .manifests-table th:nth-child(3),
+  html body .manifests-table td:nth-child(3) {
+    width: 15%;
+  }
+
+  html body .manifests-table th:nth-child(2),
+  html body .manifests-table td:nth-child(2),
+  html body .manifests-table th:nth-child(4),
+  html body .manifests-table td:nth-child(4) {
+    width: 16%;
+  }
+
+  html body .manifests-table th:nth-child(n+5),
+  html body .manifests-table td:nth-child(n+5) {
+    width: 19%;
+  }
+}
