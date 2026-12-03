@@ -26,7 +26,8 @@ $loading = $pdo->prepare(
             COALESCE(c.leituras_validas, 0) AS leituras_validas,
             (SELECT COUNT(*) FROM eventos_sensor s
              WHERE s.carregamento_id = c.id AND s.equipment_id = c.equipment_id
-               AND s.conta_na_meta = 1) AS sacas_detectadas,
+               AND s.conta_na_meta = 1
+               AND EXISTS (SELECT 1 FROM leituras lc WHERE lc.sensor_event_id = s.id AND lc.conta_na_meta = 1)) AS sacas_detectadas,
             r.number AS romaneio_number, rt.plate, e.equipment_code,
             (SELECT JSON_UNQUOTE(JSON_EXTRACT(la.metadata, '$.message'))
              FROM logs_auditoria la
@@ -67,12 +68,12 @@ $data["sacas_retornadas"] = $count(
     ["id" => $loadingId],
 );
 $data["leituras_liquidas"] = max(0, $data["leituras_validas"] - $data["sacas_retornadas"]);
-// Produto incorreto é retirado da carga e não entra no total de leituras.
+// Produto incorreto e saca a mais são retirados da carga e não entram no total de leituras.
 $data["leituras_scanner"] = $count(
     $pdo,
     "SELECT COUNT(*) FROM leituras
      WHERE carregamento_id = :id AND barcode IS NOT NULL
-       AND result IN ('VALIDO', 'EXCESSO')",
+       AND result = 'VALIDO' AND conta_na_meta = 1",
     ["id" => $loadingId],
 );
 $data["leituras_excesso"] = $count(

@@ -854,10 +854,12 @@ try {
                 ]);
                 $resolvedSensorEvent = $findSensorEvent->fetch(PDO::FETCH_ASSOC);
                 $sensorEventId = $resolvedSensorEvent === false ? null : (int) $resolvedSensorEvent["id"];
-                if ($resolvedSensorEvent !== false) {
-                    $readingCountsTowardPlan = in_array($readingResult, ["VALIDO", "SEM_LEITURA"], true)
-                        && (int) $resolvedSensorEvent["conta_na_meta"] === 1;
-                }
+                // Passagem ainda não recebida (fila fora de ordem): a leitura não
+                // conta até a passagem chegar e decidir. Sem isso a saca a mais
+                // entrava +1 e só depois saía da contagem do Central.
+                $readingCountsTowardPlan = $resolvedSensorEvent !== false
+                    && in_array($readingResult, ["VALIDO", "SEM_LEITURA"], true)
+                    && (int) $resolvedSensorEvent["conta_na_meta"] === 1;
             }
             $findSyncedReading = $pdo->prepare(
                 "SELECT id, carregamento_id, sensor_event_id, result, barcode, conta_na_meta FROM leituras

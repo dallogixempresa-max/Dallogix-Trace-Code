@@ -50,13 +50,17 @@ final class RepositorioMonitoramento
     public function contarLeituras(int $companyId, int $periodDays): array
     {
         return $this->consultar(
-            "SELECT l.result, COUNT(*) AS total
+            // Saca a mais com produto do romaneio fica VALIDO, mas não conta na
+            // carga: sai de "Leituras válidas registradas" e fica separada.
+            "SELECT CASE WHEN l.result = 'VALIDO' AND l.conta_na_meta <> 1
+                         THEN 'VALIDO_NAO_CONTADO' ELSE l.result END AS result,
+                    COUNT(*) AS total
              FROM leituras l
              JOIN carregamentos c ON c.id = l.carregamento_id
              WHERE l.company_id = :reading_company_id
                AND c.company_id = :loading_company_id
                AND l.read_at >= DATE_SUB(NOW(), INTERVAL {$periodDays} DAY)
-             GROUP BY l.result",
+             GROUP BY 1",
             [
                 "reading_company_id" => $companyId,
                 "loading_company_id" => $companyId,
@@ -196,21 +200,26 @@ final class RepositorioMonitoramento
                 GROUP BY ca.id
             ), eventos_detectados AS (
                 -- O índice idx_sensor_loading_equipment cobre este vínculo e a contagem.
+                -- Só conta a passagem já classificada (leitura que conta na meta):
+                -- saca a mais ou fora do romaneio nunca aparece, nem por um instante,
+                -- enquanto o pulso M2052 espera o resultado do leitor.
                 SELECT se.carregamento_id, se.equipment_id, COUNT(*) AS detected_bags
                 FROM eventos_sensor se
                 JOIN carregamentos_ativos ca
                   ON ca.id = se.carregamento_id AND ca.equipment_id = se.equipment_id
                 WHERE se.conta_na_meta = 1
+                  AND EXISTS (SELECT 1 FROM leituras lc WHERE lc.sensor_event_id = se.id AND lc.conta_na_meta = 1)
                 GROUP BY se.carregamento_id, se.equipment_id
             ), leituras_scanner AS (
                 -- Produto incorreto (fora do romaneio ou código não cadastrado)
-                -- é retirado da carga: aparece só no relatório, não na tela.
+                -- e saca a mais são retirados da carga: aparecem só no relatório,
+                -- não na tela.
                 SELECT l.carregamento_id, COUNT(*) AS scanner_readings
                 FROM leituras l
                 JOIN carregamentos_ativos ca
                   ON ca.id = l.carregamento_id AND ca.company_id = l.company_id
                 WHERE l.barcode IS NOT NULL
-                  AND l.result IN ('VALIDO', 'EXCESSO')
+                  AND l.result = 'VALIDO' AND l.conta_na_meta = 1
                 GROUP BY l.carregamento_id
             ), evidencias_excesso AS (
                 SELECT r.carregamento_id,

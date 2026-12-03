@@ -552,12 +552,12 @@ if ($loadIds !== []) {
             $operationSummary["valid_readings"] = (int) $readingCount["quantity"];
         }
     }
-    // Produto incorreto (fora do romaneio ou código não cadastrado) é retirado
-    // da carga: aparece listado abaixo, mas não entra no total de leituras.
+    // Produto incorreto (fora do romaneio ou código não cadastrado) e saca a
+    // mais são retirados da carga: aparecem listados, mas não entram no total.
     $scannerCount = $pdo->prepare(
         "SELECT COUNT(*) FROM leituras
          WHERE carregamento_id IN ({$placeholders}) AND barcode IS NOT NULL
-           AND result IN ('VALIDO', 'EXCESSO')",
+           AND result = 'VALIDO' AND conta_na_meta = 1",
     );
     $scannerCount->execute($loadIds);
     $operationSummary["scanner_readings"] = (int) $scannerCount->fetchColumn();
