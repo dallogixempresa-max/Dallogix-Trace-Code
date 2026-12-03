@@ -1,7 +1,7 @@
-import { dataHora, numero } from "../../js/funcoes/formato.js?v=202612020006";
+import { dataHora, numero } from "../../js/funcoes/formato.js?v=202612030101";
 import { button, esc } from "../../js/funcoes/html.js";
 import { rotuloComando, rotuloEstado, rotuloEvento, rotuloStatusComando } from "../../js/funcoes/rotulos.js";
-import { pageHeader, physicalStateBadge } from "../../js/funcoes/view.js?v=202612020006";
+import { pageHeader, physicalStateBadge } from "../../js/funcoes/view.js?v=202612030101";
 
 export function dalaEdit(store) {
   const dala = store.state.equipmentDetail;

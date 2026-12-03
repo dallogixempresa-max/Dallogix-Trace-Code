@@ -1,8 +1,8 @@
 import { button, esc } from "../../js/funcoes/html.js";
-import { numero, relativo } from "../../js/funcoes/formato.js?v=202612020006";
+import { numero, relativo } from "../../js/funcoes/formato.js?v=202612030101";
 import { rotuloEstado } from "../../js/funcoes/rotulos.js";
-import { deviceBadge, pageHeader, physicalStateBadge } from "../../js/funcoes/view.js?v=202612020006";
-import { estadoErro, estadoVazio } from "../../js/componentes/estados.js?v=202612020006";
+import { deviceBadge, pageHeader, physicalStateBadge } from "../../js/funcoes/view.js?v=202612030101";
+import { estadoErro, estadoVazio } from "../../js/componentes/estados.js?v=202612030101";
 
 function dalaAlbumCard(equipment, machines, role) {
   const machine =

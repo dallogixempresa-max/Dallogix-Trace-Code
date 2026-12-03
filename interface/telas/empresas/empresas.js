@@ -1,5 +1,5 @@
 import { button } from "../../js/funcoes/html.js";
-import { pageHeader, companyGrid } from "../../js/funcoes/view.js?v=202612020006";
+import { pageHeader, companyGrid } from "../../js/funcoes/view.js?v=202612030101";
 
 export function companies(store) {
   const rows = store.state.companies || [];
