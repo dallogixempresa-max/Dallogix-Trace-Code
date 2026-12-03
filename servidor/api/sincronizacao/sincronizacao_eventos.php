@@ -319,6 +319,16 @@ try {
                 $data,
             );
             $entityId = (int) $loading["id"];
+            // O PC pode reenviar CARREGAMENTO_PREPARADO depois do ROMANEIO_CANCELADO
+            // (fila fora de ordem). Sem isto o carregamento ficava "PREPARANDO" para
+            // sempre na central, contando como ativo e travando o deploy.
+            $cancelledManifest = $pdo->prepare(
+                "SELECT 1 FROM romaneios WHERE id = :id AND company_id = :company_id AND status = 'CANCELADO' LIMIT 1",
+            );
+            $cancelledManifest->execute(["id" => (int) $loading["manifest_id"], "company_id" => $companyId]);
+            if ($cancelledManifest->fetchColumn()) {
+                $loadingEventsRepository->finalizarPorRomaneio($companyId, (int) $loading["manifest_id"]);
+            }
             $mappings[] = [
                 "event_uuid" => $eventUuid,
                 "aggregate_type" => $entityType,
