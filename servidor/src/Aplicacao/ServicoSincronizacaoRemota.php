@@ -22,6 +22,7 @@ require_once __DIR__ . "/../Persistencia/RepositorioRomaneiosRemotos.php";
 require_once __DIR__ . "/../Persistencia/RepositorioEquipamentosRemotos.php";
 require_once __DIR__ . "/../Persistencia/RepositorioComandosRemotos.php";
 require_once __DIR__ . "/../Persistencia/RepositorioCarregamentosRemotos.php";
+require_once __DIR__ . "/../Persistencia/RepositorioConfiguracaoAcoesDala.php";
 
 final class ServicoSincronizacaoRemota
 {
@@ -34,6 +35,8 @@ final class ServicoSincronizacaoRemota
     private readonly RepositorioEquipamentosRemotos $repositorioEquipamentos;
     private readonly RepositorioComandosRemotos $repositorioComandos;
     private readonly RepositorioCarregamentosRemotos $repositorioCarregamentos;
+    /** Dalas/PCs: error_code da última resposta de erro do Central. */
+    private string $ultimoCodigoErroCentral = "";
 
     public function __construct(private readonly PDO $connection)
     {
@@ -91,6 +94,15 @@ final class ServicoSincronizacaoRemota
             return ["enabled" => true, "synced" => true, "updated" => $updated];
         } catch (Throwable $exception) {
             $this->marcarErro((string) $exception->getMessage());
+            // Dalas/PCs: PC ativado ainda sem Dala no Central continua
+            // avisando que está ligado, para o administrador enxergá-lo.
+            if ($this->ultimoCodigoErroCentral === "INSTALLATION_DALA_REQUIRED") {
+                try {
+                    $this->enviarSinalDeVidaSemDala($centralUrl, $installationToken);
+                } catch (Throwable) {
+                    // Central antigo recusa o heartbeat sem Dala; nada a fazer.
+                }
+            }
             return [
                 "enabled" => true,
                 "synced" => false,
@@ -98,6 +110,34 @@ final class ServicoSincronizacaoRemota
                 "error" => $exception->getMessage(),
             ];
         }
+    }
+
+    /** Dalas/PCs: heartbeat só do PC (sem Dala, sem dispositivos e sem confirmação de fila). */
+    private function enviarSinalDeVidaSemDala(string $centralUrl, string $token): void
+    {
+        $storagePath = dirname(__DIR__, 3) . "/armazenamento";
+        $diskFree = is_dir($storagePath) ? @disk_free_space($storagePath) : false;
+        $diskTotal = is_dir($storagePath) ? @disk_total_space($storagePath) : false;
+        $this->solicitarDados(
+            rtrim($centralUrl, "/") . "/api/sincronizacao_instalacao.php",
+            $token,
+            "POST",
+            [
+                "action" => "heartbeat",
+                "industrial_pc" => [
+                    "status" => "ONLINE",
+                    "reported_at" => date("c"),
+                    "disk" => [
+                        "free_bytes" => is_numeric($diskFree) ? (int) $diskFree : null,
+                        "total_bytes" => is_numeric($diskTotal) ? (int) $diskTotal : null,
+                        "free_percent" => is_numeric($diskFree) && is_numeric($diskTotal) && (float) $diskTotal > 0
+                            ? round(((float) $diskFree / (float) $diskTotal) * 100, 2)
+                            : null,
+                    ],
+                ],
+                "heartbeats" => [],
+            ],
+        );
     }
 
     /** @return array<string,mixed>|null */
@@ -150,6 +190,7 @@ final class ServicoSincronizacaoRemota
     /** @return array<string,mixed> */
     private function solicitarDados(string $url, string $token, string $method, ?array $payload = null): array
     {
+        $this->ultimoCodigoErroCentral = "";
         $handle = \curl_init_url_remota_segura($url);
         if ($handle === false) {
             throw new RuntimeException("Não foi possível iniciar a sincronização remota.");
@@ -181,6 +222,9 @@ final class ServicoSincronizacaoRemota
         if (!is_array($decoded)) {
             throw new RuntimeException("Resposta inválida do servidor central.");
         }
+        $this->ultimoCodigoErroCentral = $status < 200 || $status >= 300
+            ? (string) ($decoded["error_code"] ?? "")
+            : "";
         if ($status < 200 || $status >= 300) {
             if (($decoded["error_code"] ?? "") === "LICENSE_INACTIVE") {
                 $this->sincronizarEstadoLocalDaLicenca(
@@ -256,6 +300,8 @@ final class ServicoSincronizacaoRemota
                 $companyId,
                 array_keys($equipmentIds),
             );
+            // Dalas/PCs: ações e gatilhos da Dala (opcional: Central antigo não envia).
+            $updated += $this->sincronizarAcoesDaDala($companyId, $snapshot, $equipmentIds);
 
             $updated += $this->repositorioRomaneios->sincronizarRomaneiosCancelados(
                 $companyId,
@@ -349,6 +395,38 @@ final class ServicoSincronizacaoRemota
             }
             throw $exception;
         }
+    }
+
+    /**
+     * Dalas/PCs: aplica as ações e os gatilhos que o Central enviou, ou envia
+     * a configuração local quando o Central ainda não a conhece.
+     *
+     * @param array<string,mixed> $snapshot @param array<int,int> $equipmentIds
+     */
+    private function sincronizarAcoesDaDala(int $companyId, array $snapshot, array $equipmentIds): int
+    {
+        $block = $snapshot["acoes_dala"] ?? null;
+        if (!is_array($block)) {
+            return 0;
+        }
+        $localEquipmentId = $equipmentIds[(int) ($block["equipment_id"] ?? 0)] ?? null;
+        if ($localEquipmentId === null) {
+            return 0;
+        }
+        $code = "";
+        foreach (($snapshot["equipamentos"] ?? []) as $remoteEquipment) {
+            if ((int) ($remoteEquipment["id"] ?? 0) === (int) $block["equipment_id"]) {
+                $code = (string) ($remoteEquipment["equipment_code"] ?? "");
+            }
+        }
+        $result = (new \App\Persistencia\RepositorioConfiguracaoAcoesDala($this->connection))->sincronizarNoPc(
+            $companyId,
+            $localEquipmentId,
+            $code,
+            $block,
+            $this->filaSincronizacao,
+        );
+        return $result === "aplicada" ? 1 : 0;
     }
 
     private function localizarIdEquipamento(int $companyId, string $code): ?int
