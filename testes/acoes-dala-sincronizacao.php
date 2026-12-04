@@ -123,6 +123,27 @@ verificar(entregarEventosDoPc($pcPdo, $central, 30) === [false], "Mudança antig
 verificar($pc->sincronizarNoPc(7, 3, "dala_a", $central->paraInstantaneo(7, 30), $pcQueue) === "aplicada", "O PC não recebeu a mudança do admin.");
 verificar(rotulo($pcPdo, 3, "INICIAR_CARREGAMENTO") === "DO ADMIN" && rotulo($centralPdo, 30, "INICIAR_CARREGAMENTO") === "DO ADMIN", "PC e Central terminaram divergentes.");
 
+// 4b) Dala excluída e recriada no Central (mesmo identificador, novo id):
+// a revisão do Central recomeça abaixo da última aplicada no PC.
+verificar((int) $pc->revisoes(7, 3)["revisao"] >= 3, "Pré-condição: revisão local alta.");
+$recreatedPdo = banco(31, "dala_a");
+$recreated = new RepositorioConfiguracaoAcoesDala($recreatedPdo);
+verificar($pc->sincronizarNoPc(7, 3, "dala_a", $recreated->paraInstantaneo(7, 31), $pcQueue) === "enviada", "O PC não enviou a configuração à Dala recriada.");
+verificar((int) $pc->revisoes(7, 3)["revisao"] === 0, "A revisão local da Dala antiga não foi zerada.");
+verificar(entregarEventosDoPc($pcPdo, $recreated, 31) === [true], "A Dala recriada não recebeu a configuração do PC.");
+verificar($pc->sincronizarNoPc(7, 3, "dala_a", $recreated->paraInstantaneo(7, 31), $pcQueue) === "aplicada", "O PC não registrou a revisão da Dala recriada.");
+$recreatedPdo->exec("UPDATE acoes_dala SET rotulo = 'ADMIN NOVA DALA' WHERE comando = 'INICIAR_CARREGAMENTO'");
+$recreated->registrarMudancaDoAdministrador(7, 31);
+verificar($pc->sincronizarNoPc(7, 3, "dala_a", $recreated->paraInstantaneo(7, 31), $pcQueue) === "aplicada"
+    && rotulo($pcPdo, 3, "INICIAR_CARREGAMENTO") === "ADMIN NOVA DALA", "Mudança do admin na Dala recriada não chegou ao PC.");
+// Revisão do Central menor que a local (PC revinculado sem passar pela revisão 0).
+$pcPdo->exec("UPDATE equipamentos SET acoes_revisao = 9 WHERE id = 3");
+$recreatedPdo->exec("UPDATE acoes_dala SET rotulo = 'ADMIN DE NOVO' WHERE comando = 'INICIAR_CARREGAMENTO'");
+$recreated->registrarMudancaDoAdministrador(7, 31);
+verificar($pc->sincronizarNoPc(7, 3, "dala_a", $recreated->paraInstantaneo(7, 31), $pcQueue) === "aplicada"
+    && rotulo($pcPdo, 3, "INICIAR_CARREGAMENTO") === "ADMIN DE NOVO", "Revisão do Central menor que a local foi ignorada.");
+$pcPdo->exec("UPDATE acoes_dala SET rotulo = 'DO ADMIN' WHERE comando = 'INICIAR_CARREGAMENTO'");
+
 // 5) Configuração inválida é recusada sem escrever nada.
 try {
     $central->aplicar(7, 30, ["acoes" => [["comando" => "APAGAR_TUDO", "rotulo" => "X"]], "gatilhos" => []]);

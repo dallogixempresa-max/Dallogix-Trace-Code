@@ -274,11 +274,19 @@ final class RepositorioConfiguracaoAcoesDala
         }
         $centralRevision = max(0, (int) ($snapshotBlock["revisao"] ?? 0));
         if ($centralRevision === 0) {
+            // Dala nova (ou excluída e recriada no Central): a revisão local de
+            // outra Dala não vale mais. Zera antes de enviar, para o PC partir
+            // da revisão 0 e receber as próximas mudanças do administrador.
+            $this->connection->prepare(
+                "UPDATE equipamentos SET acoes_revisao = 0 WHERE id = :id AND company_id = :company_id",
+            )->execute(["id" => $localEquipmentId, "company_id" => $companyId]);
             $this->enfileirarConfiguracaoDoPc($companyId, $localEquipmentId, $equipmentCode);
             return "enviada";
         }
+        // Diferente (não só maior): revinculado a uma Dala recriada, a revisão
+        // do Central recomeça abaixo da última aplicada no PC.
         $localRevision = $this->revisoes($companyId, $localEquipmentId)["revisao"];
-        if ($centralRevision <= $localRevision) {
+        if ($centralRevision === $localRevision) {
             return "atual";
         }
         $markApplied = $this->connection->prepare(
