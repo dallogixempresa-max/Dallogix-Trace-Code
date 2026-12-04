@@ -48,10 +48,15 @@ final class RepositorioLogsErrosPcIndustrial
 
     /**
      * @param array{company_id:int,installation_id:int,installation_name?:string,equipment_id:?int} $installation
+     * O piso é o maior entre o "after" informado pelo PC e o cursor gravado:
+     * heartbeat repetido com "after" antigo (resposta perdida, dois workers)
+     * não reinsere logs. Só com $bancoRecriado (maior id local do PC abaixo
+     * do cursor) o PC pode recomeçar abaixo do cursor gravado.
+     *
      * @param array<mixed> $logs Logs do PC: id, origem, mensagem, contexto, criado_em.
      * @return array{accepted:int,dropped:int,cursor:?int}
      */
-    public function receber(array $installation, int $after, array $logs): array
+    public function receber(array $installation, int $after, array $logs, bool $bancoRecriado = false): array
     {
         $companyId = (int) $installation["company_id"];
         $installationId = (int) $installation["installation_id"];
@@ -90,6 +95,22 @@ final class RepositorioLogsErrosPcIndustrial
             $this->connection->beginTransaction();
         }
         try {
+            if (!$bancoRecriado) {
+                $lock = $this->connection->getAttribute(PDO::ATTR_DRIVER_NAME) === "sqlite" ? "" : " FOR UPDATE";
+                $stored = $this->connection->prepare(
+                    "SELECT last_error_log_id FROM instalacoes_industriais
+                     WHERE id = :installation_id AND company_id = :company_id LIMIT 1" . $lock,
+                );
+                $stored->execute(["installation_id" => $installationId, "company_id" => $companyId]);
+                $floor = max($after, (int) ($stored->fetchColumn() ?: 0));
+                $valid = array_filter($valid, static fn (int $id): bool => $id > $floor, ARRAY_FILTER_USE_KEY);
+                if ($valid === []) {
+                    if ($ownsTransaction) {
+                        $this->connection->commit();
+                    }
+                    return ["accepted" => 0, "dropped" => 0, "cursor" => null];
+                }
+            }
             $recent = $this->connection->prepare(
                 "SELECT COUNT(*) FROM logs_erros
                  WHERE company_id = :company_id AND origem LIKE 'pc.%'

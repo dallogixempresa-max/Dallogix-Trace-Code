@@ -93,6 +93,9 @@ final class DiagnosticoLocalPcIndustrial
     {
         $maxId = (int) ($connection->query("SELECT COALESCE(MAX(id), 0) FROM logs_erros")->fetchColumn() ?: 0);
         $after = max(0, $centralCursor);
+        // Banco do PC recriado: o Central precisa saber para aceitar ids
+        // abaixo do cursor gravado (senão trata como reenvio e ignora).
+        $reset = $after > $maxId;
         if ($after === 0 || $after > $maxId) {
             // Primeira vez ou banco do PC recriado (ids recomeçaram): não
             // inunda o Central com todo o histórico antigo.
@@ -113,6 +116,6 @@ final class DiagnosticoLocalPcIndustrial
                 "criado_em" => $row["criado_em"] === null ? null : (string) $row["criado_em"],
             ];
         }
-        return ["after" => $after, "logs" => $logs];
+        return ["after" => $after, "logs" => $logs, "reset" => $reset];
     }
 }

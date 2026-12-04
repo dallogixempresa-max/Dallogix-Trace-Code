@@ -90,6 +90,10 @@ $again = DiagnosticoLocalPcIndustrial::logsParaEnvio($pc, (int) $repo->cursor(7,
 verificar($again["logs"] === [], "Nada a reenviar depois do cursor.");
 $result = $repo->receber($installation, 30, $next["logs"]);
 verificar($result["accepted"] === 0, "Logs já guardados não duplicam.");
+// Heartbeat repetido com "after" antigo (dois workers, resposta perdida).
+$result = $repo->receber($installation, 25, $next["logs"]);
+verificar($result["accepted"] === 0 && $repo->cursor(7, 3) === 30, "Heartbeat com after antigo não duplica logs nem recua o cursor.");
+verificar(count($central->query("SELECT id FROM logs_erros")->fetchAll()) === 5, "Logs exibidos ao ADMIN_EMPRESA não duplicam.");
 
 // Limite por envio.
 $many = [];
@@ -99,6 +103,12 @@ for ($i = 100; $i < 150; $i++) {
 $result = $repo->receber($installation, 30, $many);
 verificar($result["accepted"] === RepositorioLogsErrosPcIndustrial::MAXIMO_POR_ENVIO, "No máximo " . RepositorioLogsErrosPcIndustrial::MAXIMO_POR_ENVIO . " por heartbeat.");
 verificar($repo->cursor(7, 3) === 119, "Cursor avança só até o que foi processado.");
+
+// Banco do PC recriado: o PC sinaliza e recomeça abaixo do cursor.
+verificar($reset["reset"] === true && $next["reset"] === false, "O PC sinaliza banco recriado.");
+$result = $repo->receber($installation, 0, [["id" => 3, "origem" => "x", "mensagem" => "novo banco"]], true);
+verificar($result["accepted"] === 1 && $repo->cursor(7, 3) === 3, "Com banco recriado, ids abaixo do cursor são aceitos.");
+$central->exec("UPDATE instalacoes_industriais SET last_error_log_id = 119 WHERE id = 3");
 
 // Limite por hora da empresa: excesso descartado com um aviso único.
 $central->exec("DELETE FROM logs_erros");

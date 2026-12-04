@@ -189,6 +189,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 ],
                 (int) (filter_var($payload["error_logs_after"] ?? 0, FILTER_VALIDATE_INT) ?: 0),
                 $payload["error_logs"],
+                ($payload["error_logs_reset"] ?? false) === true,
             );
         } catch (Throwable $exception) {
             // Falha ao guardar logs não pode derrubar o heartbeat nem a confirmação da fila.

@@ -639,6 +639,7 @@ final class ServicoSincronizacaoRemota
                 ...($errorLogs === null || $errorLogs["logs"] === [] ? [] : [
                     "error_logs_after" => $errorLogs["after"],
                     "error_logs" => $errorLogs["logs"],
+                    ...(($errorLogs["reset"] ?? false) === true ? ["error_logs_reset" => true] : []),
                 ]),
             ],
         );
