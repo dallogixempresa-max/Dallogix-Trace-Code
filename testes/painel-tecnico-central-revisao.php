@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 // Revisão do Painel técnico do Central com várias Dalas:
 // - heartbeat de dispositivo não desloca last_seen_at (comandos pelo Central);
-// - resumo da fila do PC conta só PENDENTE/ERRO;
+// - resumo da fila do PC: um só, das linhas abertas;
 // - instantâneo com falha ainda manda heartbeat ERRO com a causa;
 // - comandos dos PCs: só por empresa e em janela limitada;
 // - histórico paginado da Dala inclui comandos dados no PC;
@@ -32,32 +32,34 @@ verificar(str_contains($heartbeat, '$normalizedDetails["device_age_ms"]'), "A id
 verificar(!str_contains($fonte("servidor/src/Aplicacao/ServicoDisponibilidadeClp.php"), "limite_sinal_monitoramento_segundos"),
     "A liberação de comandos continua com o limite local do CLP.");
 
-// 2) Resumo da fila do PC: só PENDENTE/ERRO, contagem certa, erro redigido.
+// 2) Resumo da fila do PC: um único resumo (ece3200) das linhas abertas,
+//    sem varrer os ENVIADO retidos; sync_queue sai dele, uma vez só.
 $pdo = new PDO("sqlite::memory:");
 $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
-$pdo->exec("CREATE TABLE fila_sincronizacao (id INTEGER PRIMARY KEY, company_id INTEGER, status TEXT, last_error TEXT)");
-$insert = $pdo->prepare("INSERT INTO fila_sincronizacao (company_id, status, last_error) VALUES (?, ?, ?)");
-foreach ([[1, "ENVIADO", null], [1, "ENVIADO", null], [1, "PENDENTE", null], [1, "PENDENTE", null],
-          [1, "ERRO", "antigo"], [1, "ERRO", "timeout no central"], [2, "ERRO", "outra empresa"], [1, "PROCESSANDO", null]] as $row) {
+$pdo->exec("CREATE TABLE fila_sincronizacao (id INTEGER PRIMARY KEY, company_id INTEGER, status TEXT, last_error TEXT, created_at TEXT)");
+$insert = $pdo->prepare("INSERT INTO fila_sincronizacao (company_id, status, last_error, created_at) VALUES (?, ?, ?, '2026-12-04 10:00:00')");
+foreach ([[1, "ENVIADO", "enviado antigo"], [1, "ENVIADO", null], [1, "PENDENTE", null], [1, "PENDENTE", null],
+          [1, "ERRO", "antigo"], [1, "ERRO", "timeout no central"], [1, "PROCESSANDO", null]] as $row) {
     $insert->execute($row);
 }
-$servico = new ServicoSincronizacaoRemota($pdo);
-$resumoFila = (new ReflectionMethod(ServicoSincronizacaoRemota::class, "resumoFilaParaHeartbeat"))->invoke($servico, 1);
-verificar($resumoFila === ["pending" => 2, "errors" => 2, "last_error" => "timeout no central"], "Resumo da fila incorreto: " . json_encode($resumoFila));
-$semErro = (new ReflectionMethod(ServicoSincronizacaoRemota::class, "resumoFilaParaHeartbeat"))->invoke($servico, 3);
-verificar($semErro === ["pending" => 0, "errors" => 0, "last_error" => null], "Empresa sem fila deve zerar.");
+$resumoFila = \App\Aplicacao\ResumoFilaSincronizacaoPc::doResumoLocal(\App\Aplicacao\DiagnosticoLocalPcIndustrial::resumoFila($pdo));
+verificar($resumoFila["pending"] === 2 && $resumoFila["processing"] === 1 && $resumoFila["errors"] === 2
+    && $resumoFila["last_error"] === "timeout no central", "Resumo da fila incorreto: " . json_encode($resumoFila));
 $servicoSync = $fonte("servidor/src/Aplicacao/ServicoSincronizacaoRemota.php");
-verificar(!str_contains($servicoSync, "SUM(status = 'PENDENTE')")
-    && str_contains($servicoSync, "WHERE status IN ('PENDENTE', 'ERRO') AND company_id = :company_id"),
+verificar(!str_contains($servicoSync, "resumoFilaParaHeartbeat") && substr_count($servicoSync, '"sync_queue" =>') === 1,
+    "O heartbeat leva um só resumo da fila.");
+verificar(str_contains($fonte("servidor/src/Aplicacao/DiagnosticoLocalPcIndustrial.php"), "WHERE status IN ('PENDENTE', 'PROCESSANDO', 'ERRO')"),
     "O resumo a cada ciclo não pode varrer a fila inteira (ENVIADO retido 30 dias).");
 
 // 3) Instantâneo com falha: heartbeat ERRO, sem confirmar entrega, com a causa.
-verificar(str_contains($servicoSync, "enviarSinalDeVidaComErro(") && str_contains($servicoSync, '"ERRO",')
+verificar(str_contains($servicoSync, "enviarSinalDeVidaAposFalha(") && str_contains($servicoSync, '"ERRO",')
     && str_contains($servicoSync, '"sync_error" => self::erroRedigidoParaHeartbeat($pcError)'),
     "Falha no instantâneo deve mandar heartbeat ERRO com a causa.");
-$metodoErro = substr($servicoSync, (int) strpos($servicoSync, "private function enviarSinalDeVidaComErro("), 1400);
-verificar(preg_match('/\$remoteEquipmentId,\s*0,\s*"ERRO"/', $metodoErro) === 1, "Heartbeat de erro não pode confirmar entrega (delivered_queue_id 0).");
+verificar(!str_contains($servicoSync, "enviarSinalDeVidaComErro("), "Um só método envia o heartbeat de erro.");
+$metodoErro = substr($servicoSync, (int) strpos($servicoSync, "private function enviarSinalDeVidaAposFalha("), 1600);
+verificar(preg_match('/\$remoteEquipmentId,\s*0,\s*null,\s*"ERRO",\s*\$error/', $metodoErro) === 1, "Heartbeat de erro não pode confirmar entrega (delivered_queue_id 0).");
+verificar(str_contains($servicoSync, '} elseif (!$this->ultimaFalhaFoiDeRede) {'), "Falha de rede no GET não reenvia heartbeat no mesmo ciclo.");
 $detalhesErro = PainelTecnicoCentral::complementarDetalhesPc([], ["status" => "ERRO", "sync_error" => "Instantâneo inválido: romaneio sem Dala"]);
 verificar(($detalhesErro["sync_error"] ?? null) === "Instantâneo inválido: romaneio sem Dala", "Central deve gravar a causa do erro do PC.");
 $resumoErro = PainelTecnicoCentral::resumirPcs([[

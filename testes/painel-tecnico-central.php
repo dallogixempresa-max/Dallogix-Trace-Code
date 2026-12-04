@@ -63,7 +63,10 @@ $novo = PainelTecnicoCentral::complementarDetalhesPc([], [
     "version" => "1.0.281",
     "sync_queue" => ["pending" => 1, "errors" => 0, "last_error" => ""],
 ]);
-verificar($novo["version"] === "1.0.281" && $novo["sync_queue"]["pending"] === 1 && $novo["sync_queue"]["last_error"] === null, "Versão e fila do PC devem ser gravadas.");
+// A fila (sync_queue) é gravada só por ResumoFilaSincronizacaoPc::normalizar no heartbeat.
+verificar($novo === ["version" => "1.0.281"], "Versão do PC deve ser gravada; a fila não é normalizada aqui.");
+$fila = \App\Aplicacao\ResumoFilaSincronizacaoPc::normalizar(["pending" => 1, "errors" => 0, "last_error" => ""]);
+verificar($fila["pending"] === 1 && $fila["last_error"] === null, "Fila do PC deve ser normalizada pelo resumo único.");
 $invalido = PainelTecnicoCentral::complementarDetalhesPc([], ["version" => "<script>", "sync_queue" => ["pending" => -1, "errors" => 0]]);
 verificar($invalido === [], "Valores inválidos devem ser descartados sem rejeitar o heartbeat.");
 
@@ -136,7 +139,7 @@ verificar(!str_contains($heartbeat, "DATE_SUB(NOW(3), INTERVAL :age_micros MICRO
     "last_seen_at do dispositivo no Central continua NOW(3): a liberação de comandos (3 s) não pode somar a idade do sinal no PC.");
 verificar(str_contains($heartbeat, '$normalizedDetails["device_age_ms"]'), "A idade informada pelo PC fica só nos detalhes.");
 verificar(str_contains($heartbeat, '$heartbeat["age_ms"] ?? null'), "age_ms deve ser opcional (PC antigo).");
-verificar(str_contains($heartbeat, "PainelTecnicoCentral::complementarDetalhesPc("), "Heartbeat deve gravar versão e fila por PC.");
+verificar(str_contains($heartbeat, "PainelTecnicoCentral::complementarDetalhesPc("), "Heartbeat deve gravar versão e causa do erro por PC.");
 
 $servicoSync = $fonte("servidor/src/Aplicacao/ServicoSincronizacaoRemota.php");
 verificar(str_contains($servicoSync, '"age_ms" => $ageMs') && str_contains($servicoSync, "FrescorHeartbeatDispositivo::statusParaEnvio("), "PC deve enviar o frescor de cada dispositivo.");

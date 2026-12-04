@@ -53,6 +53,11 @@ final class ResumoFilaSincronizacaoPc
         }
         foreach (["oldest_at" => 64, "last_error" => self::LIMITE_TEXTO, "last_remote_sync_error" => self::LIMITE_TEXTO] as $key => $limit) {
             $text = trim((string) ($summary[$key] ?? ""));
+            // Erros da fila podem citar URL/token: redigidos antes de sair do
+            // PC (doResumoLocal) e de serem gravados no Central.
+            if ($text !== "" && $key !== "oldest_at" && function_exists("trace_redigir_segredos")) {
+                $text = trim((string) \trace_redigir_segredos($text));
+            }
             $normalized[$key] = $text === "" ? null : mb_substr($text, 0, $limit);
         }
         return $normalized;
