@@ -13,6 +13,13 @@ require_once __DIR__ . "/../servidor/src/Persistencia/RepositorioRomaneiosRemoto
 use App\Persistencia\RepositorioFilaSincronizacao;
 use App\Persistencia\RepositorioRomaneiosRemotos;
 
+if (!function_exists("placa_caminhao_valida")) {
+    function placa_caminhao_valida(string $placa): bool
+    {
+        return preg_match('/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/', $placa) === 1;
+    }
+}
+
 function verificar(bool $condition, string $message): void
 {
     if (!$condition) {
@@ -27,6 +34,8 @@ function novoPdo(): PDO
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
     ]);
     $pdo->{method_exists($pdo, 'createFunction') ? 'createFunction' : 'sqliteCreateFunction'}('NOW', static fn($p = null): string => gmdate('Y-m-d H:i:s'));
+    // JSON_EXTRACT do SQLite já devolve texto sem aspas.
+    $pdo->{method_exists($pdo, 'createFunction') ? 'createFunction' : 'sqliteCreateFunction'}('JSON_UNQUOTE', static fn($v = null) => $v);
     return $pdo;
 }
 
@@ -53,6 +62,7 @@ $central->exec("CREATE TABLE instalacoes_industriais (id INTEGER PRIMARY KEY, co
 $central->exec("CREATE TABLE romaneios (id INTEGER PRIMARY KEY, company_id INTEGER, number TEXT, scheduled_date TEXT, status TEXT, expedidor TEXT, assigned_installation_id INTEGER, remote_installation_id INTEGER, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)");
 $central->exec("CREATE TABLE romaneio_caminhoes (id INTEGER PRIMARY KEY, romaneio_id INTEGER, plate TEXT, driver_name TEXT)");
 $central->exec("CREATE TABLE carregamentos (id INTEGER PRIMARY KEY, company_id INTEGER, romaneio_id INTEGER, equipment_id INTEGER, state TEXT)");
+$central->exec("CREATE TABLE logs_auditoria (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER, action TEXT, entity_type TEXT, entity_id INTEGER, metadata TEXT)");
 $central->exec("INSERT INTO instalacoes_industriais VALUES (1, 7, 'PC A', 11, NULL, NULL), (2, 7, 'PC B', 12, NULL, NULL), (3, 7, 'PC velho', 13, '2026-11-01', NULL)");
 $central->exec("INSERT INTO romaneios (id, company_id, number, scheduled_date, status, expedidor, assigned_installation_id, remote_installation_id) VALUES
     (101, 7, 'CRIADO-NO-A', '2026-12-05', 'AGUARDANDO', NULL, NULL, 1),
@@ -64,9 +74,18 @@ $central->exec("INSERT INTO romaneios (id, company_id, number, scheduled_date, s
     (107, 7, 'CRIADO-NO-PC-VELHO', '2026-12-05', 'AGUARDANDO', NULL, NULL, 3),
     (108, 7, 'DIVISAO-A-E-B', '2026-12-05', 'EM_ANDAMENTO', NULL, 2, NULL),
     (109, 7, 'REATRIBUIDO-E-FINALIZADO-NA-B', '2026-12-05', 'FINALIZADO', NULL, 2, 1),
-    (110, 7, 'FINALIZADO-NA-B-HA-MUITO', '2026-11-01', 'FINALIZADO', NULL, 2, 1)");
+    (110, 7, 'FINALIZADO-NA-B-HA-MUITO', '2026-11-01', 'FINALIZADO', NULL, 2, 1),
+    (111, 7, 'CRIADO-NO-A-SEM-EDICAO', '2026-12-05', 'AGUARDANDO', NULL, NULL, 1),
+    (112, 7, 'CRIADO-NO-A-EDITADO-NO-PC', '2026-12-05', 'AGUARDANDO', NULL, NULL, 1)");
+// Só a edição feita no central (edited_in = CENTRAL) devolve ao PC de origem o
+// romaneio criado nele; a edição que veio do próprio PC não conta.
+$central->exec("INSERT INTO logs_auditoria (company_id, action, entity_type, entity_id, metadata) VALUES
+    (7, 'ROMANEIO_ATUALIZADO', 'romaneio', 101, '{\"items\":1,\"edited_in\":\"CENTRAL\"}'),
+    (8, 'ROMANEIO_ATUALIZADO', 'romaneio', 111, '{\"items\":1,\"edited_in\":\"CENTRAL\"}'),
+    (7, 'ROMANEIO_CRIADO', 'romaneio', 111, '{\"items\":1,\"edited_in\":\"CENTRAL\"}'),
+    (7, 'ROMANEIO_ATUALIZADO', 'romaneio', 112, '{\"payload\":{\"action\":\"ROMANEIO_ATUALIZADO\"}}')");
 $central->exec("UPDATE romaneios SET updated_at = datetime('now', '-30 days') WHERE id = 110");
-foreach ([101, 102, 103, 104, 105, 106, 107, 108, 109, 110] as $id) {
+foreach ([101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112] as $id) {
     $central->exec("INSERT INTO romaneio_caminhoes (romaneio_id, plate, driver_name) VALUES ({$id}, 'ABC1D23', NULL)");
 }
 $central->exec("INSERT INTO carregamentos VALUES (1, 7, 105, 12, 'PREPARANDO'), (2, 7, 108, 11, 'FINALIZADO'), (3, 7, 109, 12, 'FINALIZADO'), (4, 7, 110, 12, 'FINALIZADO')");
@@ -83,7 +102,10 @@ $reatribuidos = static function (int $installationId, int $equipmentId) use ($ce
 };
 
 verificar($disponiveis(1) === ["CRIADO-NO-A", "DESTINO-A"], "PC A recebe o que é dele, inclusive o romaneio criado nele e editado no central: " . json_encode($disponiveis(1)));
-verificar($disponiveis(2) === ["REATRIBUIDO-A-PARA-B", "CRIADO-NO-B"], "PC B recebe o romaneio reatribuído e o criado nele: " . json_encode($disponiveis(2)));
+verificar(!in_array("CRIADO-NO-A-SEM-EDICAO", $disponiveis(1), true) && !in_array("CRIADO-NO-A-EDITADO-NO-PC", $disponiveis(1), true), "Romaneio criado no PC A sem edição no central não volta a ele a cada instantâneo (PC antigo regredia o status de um romaneio já preparado).");
+$romaneiosSource = (string) file_get_contents(__DIR__ . "/../servidor/api/romaneios/romaneios.php");
+verificar(str_contains($romaneiosSource, '["items" => count($normalizedItems), "edited_in" => "CENTRAL"]'), "A edição no central grava o marcador edited_in usado pelo instantâneo.");
+verificar($disponiveis(2) === ["REATRIBUIDO-A-PARA-B"], "PC B recebe o romaneio reatribuído; o criado nele sem edição no central ele já tem: " . json_encode($disponiveis(2)));
 verificar(!in_array("SEM-PC-FIXO", $disponiveis(1), true) && !in_array("SEM-PC-FIXO", $disponiveis(2), true), "Sem PC fixo com 2 PCs não vai a nenhum PC (destino na preparação).");
 
 verificar($reatribuidos(1, 11) === ["REATRIBUIDO-A-PARA-B", "PREPARADO-NA-B", "CRIADO-NO-B", "REATRIBUIDO-E-FINALIZADO-NA-B"], "PC A é avisado dos romaneios que agora são de outro PC: " . json_encode($reatribuidos(1, 11)));
@@ -148,5 +170,42 @@ verificar($repo->removerRomaneiosReatribuidos(7, null) === [] && $repo->removerR
 
 $service = (string) file_get_contents(__DIR__ . "/../servidor/src/Aplicacao/ServicoSincronizacaoRemota.php");
 verificar(str_contains($service, '$snapshot["romaneios_reatribuidos"] ?? []'), "O PC aplica a lista do instantâneo e tolera central antigo.");
+
+// ---------------------------------------------------------------------------
+// 3) PC: romaneio já preparado aqui e que o central ainda lista como disponível
+// (CARREGAMENTO_PREPARADO na fila, agregado 'carregamento'). O instantâneo não
+// pode regredir o status para AGUARDANDO nem trocar caminhão e itens da carga.
+$pc->exec("INSERT INTO romaneios (id, company_id, remote_romaneio_id, number, scheduled_date, status) VALUES
+    (20, 7, 120, 'PREPARADO-AQUI', '2026-12-05', 'EM_ANDAMENTO'),
+    (21, 7, 121, 'CARREGAMENTO-LOCAL-AGUARDANDO', '2026-12-05', 'AGUARDANDO'),
+    (22, 7, 122, 'LIVRE', '2026-12-04', 'AGUARDANDO')");
+$pc->exec("INSERT INTO romaneio_caminhoes (id, romaneio_id, remote_truck_id, plate) VALUES (20, 20, 220, 'ABC1D23'), (21, 21, 221, 'ABC1D23')");
+$pc->exec("INSERT INTO romaneio_itens (company_id, romaneio_id, truck_id, product_id, planned_quantity) VALUES (7, 20, 20, 9, 10), (7, 21, 21, 9, 10)");
+$pc->exec("INSERT INTO carregamentos VALUES (20, 7, 20, 'CARREGANDO'), (21, 7, 21, 'PREPARANDO')");
+$pc->exec("INSERT INTO fila_sincronizacao (company_id, aggregate_type, aggregate_id, status) VALUES (7, 'carregamento', 20, 'PENDENTE')");
+$disponivelNoCentral = static fn (int $id, string $number): array => [
+    "id" => $id, "number" => $number, "status" => "AGUARDANDO", "scheduled_date" => "2026-12-06", "expedidor" => null,
+    "trucks" => [["id" => 900 + $id, "plate" => "XYZ9Z99", "items" => [["code" => "OUTRO", "planned_quantity" => 1]]]],
+];
+$semCaminhoes = static fn (array $manifest): array => array_merge($manifest, ["trucks" => []]);
+$repo->sincronizarRomaneiosDisponiveis(7, [
+    $semCaminhoes($disponivelNoCentral(120, "PREPARADO-AQUI")),
+    $semCaminhoes($disponivelNoCentral(121, "CARREGAMENTO-LOCAL-AGUARDANDO")),
+]);
+$estado = $pc->query("SELECT id, status, scheduled_date FROM romaneios WHERE id IN (20, 21) ORDER BY id")->fetchAll();
+verificar($estado[0]["status"] === "EM_ANDAMENTO" && $estado[0]["scheduled_date"] === "2026-12-05", "Romaneio em carga no PC não volta para AGUARDANDO: " . json_encode($estado[0]));
+verificar($estado[1]["status"] === "AGUARDANDO" && $estado[1]["scheduled_date"] === "2026-12-05", "Romaneio com carregamento local não é regravado pelo central: " . json_encode($estado[1]));
+$repo->sincronizarRomaneiosDisponiveis(7, [
+    $disponivelNoCentral(120, "PREPARADO-AQUI"),
+    $disponivelNoCentral(121, "CARREGAMENTO-LOCAL-AGUARDANDO"),
+]);
+verificar((int) $pc->query("SELECT COUNT(*) FROM romaneio_caminhoes WHERE romaneio_id IN (20, 21)")->fetchColumn() === 2
+    && (int) $pc->query("SELECT COUNT(*) FROM romaneio_caminhoes WHERE plate = 'XYZ9Z99'")->fetchColumn() === 0, "Caminhão da carga ativa não é trocado.");
+verificar((int) $pc->query("SELECT COUNT(*) FROM romaneio_itens WHERE romaneio_id IN (20, 21) AND product_id = 9 AND planned_quantity = 10")->fetchColumn() === 2, "Itens da carga ativa não são trocados.");
+// Romaneio ainda não preparado continua recebendo a edição do central.
+$pc->exec("UPDATE romaneios SET status = 'IMPORTADO' WHERE id = 22");
+$repo->sincronizarRomaneiosDisponiveis(7, [array_merge($disponivelNoCentral(122, "LIVRE"), ["trucks" => []])]);
+$livre = $pc->query("SELECT status, scheduled_date FROM romaneios WHERE id = 22")->fetch();
+verificar($livre["status"] === "AGUARDANDO" && $livre["scheduled_date"] === "2026-12-06", "Romaneio livre segue recebendo a edição do central: " . json_encode($livre));
 
 echo "Romaneio criado no PC volta a ele com a edição do central; romaneio destinado a outro PC sai do PC antigo sem tocar no que já foi carregado.\n";

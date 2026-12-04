@@ -376,11 +376,20 @@ final class RepositorioRomaneiosRemotos
                 ]);
             } else {
                 $current = $this->connection->prepare(
-                    "SELECT status FROM romaneios WHERE id = :id AND company_id = :company_id LIMIT 1" . $lock,
+                    "SELECT r.status,
+                            EXISTS(SELECT 1 FROM carregamentos c WHERE c.romaneio_id = r.id) AS has_loading
+                     FROM romaneios r WHERE r.id = :id AND r.company_id = :company_id LIMIT 1" . $lock,
                 );
                 $current->execute(["id" => $localId, "company_id" => $companyId]);
-                $currentStatus = strtoupper(trim((string) ($current->fetchColumn() ?: "")));
-                if (in_array($currentStatus, ["FINALIZADO", "CANCELADO"], true)) {
+                $currentRow = $current->fetch(PDO::FETCH_ASSOC) ?: [];
+                $currentStatus = strtoupper(trim((string) ($currentRow["status"] ?? "")));
+                // Romaneio já em operação (ou encerrado) neste PC: o central ainda
+                // não recebeu o CARREGAMENTO_PREPARADO (fila atrasada, lote parcial
+                // ou POST recusado) e o lista como disponível. Não regride o status
+                // para AGUARDANDO nem troca caminhão e itens no meio da carga; sem
+                // isso o encerramento (que exige EM_ANDAMENTO) deixava de funcionar.
+                if (!in_array($currentStatus, ["IMPORTADO", "AGUARDANDO"], true)
+                    || (int) ($currentRow["has_loading"] ?? 0) === 1) {
                     continue;
                 }
                 $update->execute([

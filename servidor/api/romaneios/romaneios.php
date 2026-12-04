@@ -548,7 +548,11 @@ if ($_SERVER["REQUEST_METHOD"] === "PATCH") {
                 "ROMANEIO_ATUALIZADO",
                 "romaneio",
                 (int) $romaneioId,
-                ["items" => count($normalizedItems)],
+                // edited_in marca a edição feita no central: só ela faz o
+                // instantâneo devolver ao PC de origem o romaneio criado nele.
+                trace_e_instalacao_local()
+                    ? ["items" => count($normalizedItems)]
+                    : ["items" => count($normalizedItems), "edited_in" => "CENTRAL"],
             );
             if ($destinationChange !== null) {
                 record_operational_event($pdo, $usuarioAtor, "ROMANEIO_REATRIBUIDO", "romaneio", (int) $romaneioId, $destinationChange);

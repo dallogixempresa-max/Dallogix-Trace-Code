@@ -294,9 +294,23 @@ $availableManifestsStatement = $pdo->prepare(
      WHERE r.company_id = :company_id
        AND (
          r.assigned_installation_id = :installation_id
-         -- [romaneios] Criado neste PC e sem destino trocado no central: a edição
-         -- feita pelo admin no central volta para o PC de origem.
-         OR (r.assigned_installation_id IS NULL AND r.remote_installation_id = :origin_installation_id)
+         -- [romaneios] Criado neste PC, sem destino trocado e editado pelo admin
+         -- no central: a edição volta para o PC de origem. Sem edição no central
+         -- o PC já tem o romaneio; devolvê-lo a cada instantâneo deixava um PC
+         -- antigo regredir para AGUARDANDO um romaneio já preparado nele enquanto
+         -- o CARREGAMENTO_PREPARADO ainda estava na fila.
+         OR (
+           r.assigned_installation_id IS NULL
+           AND r.remote_installation_id = :origin_installation_id
+           AND EXISTS (
+             SELECT 1 FROM logs_auditoria central_edit
+             WHERE central_edit.company_id = r.company_id
+               AND central_edit.entity_type = 'romaneio'
+               AND central_edit.entity_id = r.id
+               AND central_edit.action = 'ROMANEIO_ATUALIZADO'
+               AND JSON_UNQUOTE(JSON_EXTRACT(central_edit.metadata, '$.edited_in')) = 'CENTRAL'
+           )
+         )
          OR (
            r.assigned_installation_id IS NULL
            AND r.remote_installation_id IS NULL
