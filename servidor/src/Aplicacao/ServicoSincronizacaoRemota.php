@@ -16,6 +16,7 @@ use Throwable;
 
 require_once __DIR__ . "/ValidadorInstantaneoRemoto.php";
 require_once __DIR__ . "/DetalhesHeartbeatInstalacao.php";
+require_once __DIR__ . "/FrescorHeartbeatDispositivo.php";
 require_once __DIR__ . "/../Persistencia/RepositorioFilaSincronizacao.php";
 require_once __DIR__ . "/../Persistencia/RepositorioProdutosRemotos.php";
 require_once __DIR__ . "/../Persistencia/RepositorioRomaneiosRemotos.php";
@@ -72,6 +73,7 @@ final class ServicoSincronizacaoRemota
             return ["enabled" => true, "synced" => false, "updated" => 0, "error" => $error];
         }
 
+        $snapshot = null;
         try {
             $snapshot = $this->solicitarDados(
                 rtrim($centralUrl, "/") . "/api/sincronizacao_instalacao.php",
@@ -91,12 +93,58 @@ final class ServicoSincronizacaoRemota
             return ["enabled" => true, "synced" => true, "updated" => $updated];
         } catch (Throwable $exception) {
             $this->marcarErro((string) $exception->getMessage());
+            // Status do PC: o Central respondeu, mas o instantâneo falhou
+            // (validação/aplicação). Envia o heartbeat com status ERRO e a
+            // causa, sem confirmar entrega (delivered_queue_id = 0), para o
+            // Central não mostrar só "sem comunicação". Falha de rede no GET
+            // não tenta de novo para não dobrar a espera do ciclo.
+            if ($snapshot !== null) {
+                $this->enviarSinalDeVidaComErro(
+                    $centralUrl,
+                    $installationToken,
+                    $installation,
+                    $snapshot,
+                    (string) $exception->getMessage(),
+                );
+            }
             return [
                 "enabled" => true,
                 "synced" => false,
                 "updated" => 0,
                 "error" => $exception->getMessage(),
             ];
+        }
+    }
+
+    /**
+     * @param array<string,mixed> $installation
+     * @param mixed $snapshot
+     */
+    private function enviarSinalDeVidaComErro(
+        string $centralUrl,
+        string $token,
+        array $installation,
+        mixed $snapshot,
+        string $error,
+    ): void {
+        try {
+            $snapshotEquipmentId = is_array($snapshot) && is_array($snapshot["instalacao"] ?? null)
+                ? (int) ($snapshot["instalacao"]["equipment_id"] ?? 0)
+                : 0;
+            $remoteEquipmentId = $snapshotEquipmentId > 0
+                ? $snapshotEquipmentId
+                : (int) ($installation["remote_equipment_id"] ?? 0);
+            $this->enviarSinaisDeVida(
+                $centralUrl,
+                $token,
+                (int) $installation["company_id"],
+                $remoteEquipmentId,
+                0,
+                "ERRO",
+                $error,
+            );
+        } catch (Throwable) {
+            // O erro original já ficou em last_remote_sync_error.
         }
     }
 
@@ -362,13 +410,23 @@ final class ServicoSincronizacaoRemota
         return $id === false ? null : (int) $id;
     }
 
-    private function enviarSinaisDeVida(string $centralUrl, string $token, int $companyId, int $remoteEquipmentId, int $syncCursor): void
-    {
+    private function enviarSinaisDeVida(
+        string $centralUrl,
+        string $token,
+        int $companyId,
+        int $remoteEquipmentId,
+        int $syncCursor,
+        string $pcStatus = "ONLINE",
+        ?string $pcError = null,
+    ): void {
         if ($remoteEquipmentId < 1) {
             throw new RuntimeException("A instalação não possui uma Dala vinculada para enviar o heartbeat.");
         }
         $statement = $this->connection->prepare(
-            "SELECT e.company_id, e.remote_equipment_id, e.equipment_code, s.device_type, s.status, s.last_seen_at, s.details
+            "SELECT e.company_id, e.remote_equipment_id, e.equipment_code, s.device_type, s.status, s.last_seen_at, s.details,
+                    CASE WHEN s.last_seen_at IS NULL THEN NULL
+                         ELSE GREATEST(0, TIMESTAMPDIFF(MICROSECOND, s.last_seen_at, NOW(3)) DIV 1000)
+                    END AS age_ms
              FROM status_dispositivos s JOIN equipamentos e ON e.id = s.equipment_id
              WHERE e.company_id = :company_id AND e.remote_equipment_id = :remote_equipment_id",
         );
@@ -376,7 +434,8 @@ final class ServicoSincronizacaoRemota
             "company_id" => $companyId,
             "remote_equipment_id" => $remoteEquipmentId,
         ]);
-        $heartbeats = array_map(function (array $row): array {
+        $staleSeconds = max(5, min(300, (int) (getenv("HEALTH_DEVICE_STALE_SECONDS") ?: 30)));
+        $heartbeats = array_map(function (array $row) use ($staleSeconds): array {
             $details = DetalhesHeartbeatInstalacao::normalizar(
                 (string) $row["device_type"],
                 (string) $row["status"],
@@ -409,12 +468,17 @@ final class ServicoSincronizacaoRemota
                 }
                 $details["sensor_event_outbox_pending_by_loading"] = $translated;
             }
+            $ageMs = $row["age_ms"] ?? null;
+            $ageMs = is_numeric($ageMs) ? max(0, (int) $ageMs) : null;
             return [
             "remote_equipment_id" => $row["remote_equipment_id"] === null ? null : (int) $row["remote_equipment_id"],
             "equipment_code" => $row["equipment_code"],
             "device_type" => $row["device_type"],
-            "status" => $row["status"],
+            "status" => FrescorHeartbeatDispositivo::statusParaEnvio((string) $row["status"], $ageMs, $staleSeconds),
             "last_seen_at" => $row["last_seen_at"],
+            // Idade do último sinal no relógio do PC: o Central usa para não
+            // mostrar ONLINE um dispositivo cujo processo parou de reportar.
+            "age_ms" => $ageMs,
             "details" => $details,
             ];
         }, $statement->fetchAll());
@@ -435,8 +499,12 @@ final class ServicoSincronizacaoRemota
                 // forma idempotente, quais eventos chegaram ao PC industrial.
                 "delivered_queue_id" => max(0, $syncCursor),
                 "industrial_pc" => [
-                    "status" => "ONLINE",
+                    "status" => $pcStatus,
                     "reported_at" => date("c"),
+                    // Causa do status ERRO (campo opcional; Central antigo ignora).
+                    "sync_error" => self::erroRedigidoParaHeartbeat($pcError),
+                    "version" => function_exists("metadados_release") ? (string) (\metadados_release()["version"] ?? "") : "",
+                    "sync_queue" => $this->resumoFilaParaHeartbeat($companyId),
                     "disk" => [
                         "free_bytes" => is_numeric($diskFree) ? (int) $diskFree : null,
                         "total_bytes" => is_numeric($diskTotal) ? (int) $diskTotal : null,
@@ -446,6 +514,53 @@ final class ServicoSincronizacaoRemota
                 "heartbeats" => $heartbeats,
             ],
         );
+    }
+
+    /** @return array{pending:int,errors:int,last_error:?string}|null */
+    private function resumoFilaParaHeartbeat(int $companyId): ?array
+    {
+        try {
+            // Roda a cada ciclo do sync_worker: conta só PENDENTE/ERRO (índice
+            // idx_fila_status_disponivel_empresa), nunca a fila inteira com os
+            // eventos ENVIADO retidos por 30 dias.
+            $statement = $this->connection->prepare(
+                "SELECT status, COUNT(*) AS total
+                 FROM fila_sincronizacao
+                 WHERE status IN ('PENDENTE', 'ERRO') AND company_id = :company_id
+                 GROUP BY status",
+            );
+            $statement->execute(["company_id" => $companyId]);
+            $counts = ["PENDENTE" => 0, "ERRO" => 0];
+            foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $counts[(string) $row["status"]] = (int) $row["total"];
+            }
+            $lastError = null;
+            if ($counts["ERRO"] > 0) {
+                $errorStatement = $this->connection->prepare(
+                    "SELECT last_error FROM fila_sincronizacao
+                     WHERE status = 'ERRO' AND company_id = :company_id
+                     ORDER BY id DESC LIMIT 1",
+                );
+                $errorStatement->execute(["company_id" => $companyId]);
+                $lastError = self::erroRedigidoParaHeartbeat((string) ($errorStatement->fetchColumn() ?: ""));
+            }
+            return [
+                "pending" => $counts["PENDENTE"],
+                "errors" => $counts["ERRO"],
+                "last_error" => $lastError,
+            ];
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    private static function erroRedigidoParaHeartbeat(?string $error): ?string
+    {
+        $error = trim((string) ($error ?? ""));
+        if ($error !== "" && function_exists("trace_redigir_segredos")) {
+            $error = \trace_redigir_segredos($error);
+        }
+        return $error === "" ? null : mb_substr($error, 0, 300);
     }
 
     /** @param list<string> $warnings */

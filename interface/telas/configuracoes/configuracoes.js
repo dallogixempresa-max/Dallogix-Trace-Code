@@ -118,12 +118,22 @@ export function apresentacaoConectividadePc(syncStatus) {
   const status = String(
     centralSync.pc_status || (centralSync.pc_online ? "ONLINE" : "DESCONHECIDO"),
   ).toUpperCase();
-  return {
+  const presentation = {
     ONLINE: ["online", "PC industrial comunicando com o Central"],
     OFFLINE: ["offline", "Central sem comunicação recente com o PC"],
     ERRO: ["offline", "Falha na comunicação do PC com o Central"],
     DESCONHECIDO: ["unknown", "Central sem dados recentes do PC"],
   }[status] || ["unknown", "Status do PC industrial desconhecido"];
+  // Com várias Dalas, o status agregado segue o pior PC; nomeia quais estão fora.
+  const pcs = Array.isArray(centralSync.pcs) ? centralSync.pcs : [];
+  if (pcs.length > 1) {
+    if (status === "ONLINE") return ["online", `Todos os ${pcs.length} PCs industriais comunicando com o Central`];
+    const affected = pcs
+      .filter((pc) => String(pc?.status || "").toUpperCase() !== "ONLINE")
+      .map((pc) => pc.equipment_name || pc.equipment_code || pc.name || `PC ${pc.installation_id}`);
+    if (affected.length) return [presentation[0], `${presentation[1]}: ${affected.join(", ")}`];
+  }
+  return presentation;
 }
 
 function deviceStatusPanel(store) {
@@ -218,7 +228,7 @@ export function settings(store) {
   return `<div class="title-row"><div><h2>Configurações</h2></div></div>
 ${canManageUsers ? `<section class="panel settings-access-panel"><div class="panel-heading"><div><h3>Gerenciar usuários</h3><p>Crie e gerencie os usuários, perfis e acessos da empresa.</p></div>${button("Abrir gerenciamento de usuários", "open-users", "primary")}</div></section><br>` : ""}
 <section class="panel"><h3>Comunicação industrial</h3><p>O PC industrial acessa o CLP pela rede local e inicia a sincronização HTTPS com o servidor central. Não é necessário abrir porta pública ou configurar redirecionamento no roteador.</p></section><br>
-<section class="panel"><h3>Conectividade</h3><div class="sync-status-row" data-settings-connectivity="pc"><span class="status-dot ${syncTone}" data-settings-connectivity-dot></span><strong data-settings-connectivity-label>${syncLabel}</strong></div><br><div class="sync-status-row" data-settings-connectivity="dalas"><span class="status-dot ${dalaTone}" data-settings-connectivity-dot></span><strong data-settings-connectivity-label>${dalaLabel}</strong></div></section><br>
+<section class="panel"><h3>Conectividade</h3><div class="sync-status-row" data-settings-connectivity="pc"><span class="status-dot ${syncTone}" data-settings-connectivity-dot></span><strong data-settings-connectivity-label>${esc(syncLabel)}</strong></div><br><div class="sync-status-row" data-settings-connectivity="dalas"><span class="status-dot ${dalaTone}" data-settings-connectivity-dot></span><strong data-settings-connectivity-label>${dalaLabel}</strong></div></section><br>
 ${deviceStatusPanel(store)}
 <section class="panel"><div class="panel-heading"><h3>Dalas</h3><div class="actions">${button("Gerenciar Dalas", "goto-dalas")}</div></div>
 <p>Visão consolidada das Dalas cadastradas e do último sinal Modbus recebido do PC industrial. Para cadastrar ou editar, use Gerenciar Dalas.</p>

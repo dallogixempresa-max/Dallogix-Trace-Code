@@ -169,6 +169,22 @@ function limite_sinal_scanner_segundos(): int
     return max(1, min(300, $configurado === false ? 15 : (int) $configurado));
 }
 
+/**
+ * Janela de frescor usada só nas telas de monitoramento. No PC vale o limite
+ * local (CLP 3 s). No Central o status chega pelo heartbeat do sync_worker,
+ * cujo ciclo passa de 3 s; ali vale HEALTH_DEVICE_STALE_SECONDS (padrão 30 s)
+ * para a Dala não oscilar para "sem comunicação". Não é usada para liberar
+ * comandos da operação (ServicoDisponibilidadeClp continua com o limite local).
+ */
+function limite_sinal_monitoramento_segundos(int $limiteLocal): int
+{
+    if (trace_e_instalacao_local()) {
+        return $limiteLocal;
+    }
+    $janelaCentral = max(5, min(300, (int) (getenv("HEALTH_DEVICE_STALE_SECONDS") ?: 30)));
+    return max($limiteLocal, $janelaCentral);
+}
+
 /** Finaliza solicitações sem foto depois da janela reservada ao leitor Keyence. */
 function expirar_solicitacoes_imagem_keyence(PDO $pdo, ?int $equipmentId = null, array $loadingIds = []): int
 {

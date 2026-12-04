@@ -6,6 +6,7 @@ define("TRACE_SKIP_SESSION", true);
 
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
 require_once __DIR__ . "/../../src/Aplicacao/DetalhesHeartbeatInstalacao.php";
+require_once __DIR__ . "/../../src/Aplicacao/PainelTecnicoCentral.php";
 
 if (trace_e_instalacao_local()) {
     responder_json(["error" => "Endpoint disponível somente no servidor central."], 403);
@@ -62,6 +63,9 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     ];
                 }
             }
+            // Versão e saúde da fila do PC (campos opcionais de PCs novos),
+            // gravadas por instalação para o Painel técnico do Central.
+            $pcDetails = App\Aplicacao\PainelTecnicoCentral::complementarDetalhesPc($pcDetails, $industrialPc);
             $pcUpsert = $pdo->prepare(
                 "UPDATE instalacoes_industriais
                  SET status = :status, last_seen_at = NOW(3), details = :details
@@ -130,13 +134,26 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             continue;
         }
         $remoteEquipmentId = filter_var($heartbeat["remote_equipment_id"] ?? null, FILTER_VALIDATE_INT);
+        // Frescor informado pelo PC: idade do último sinal do dispositivo no
+        // relógio do próprio PC. Fica só nos detalhes (informativo); o PC já
+        // rebaixa ONLINE vencido para OFFLINE. last_seen_at continua NOW(3)
+        // para não mudar a disponibilidade usada pelos comandos da operação.
+        $ageMs = filter_var(
+            $heartbeat["age_ms"] ?? null,
+            FILTER_VALIDATE_INT,
+            ["options" => ["min_range" => 0]],
+        );
         $equipmentCode = trim((string) ($heartbeat["equipment_code"] ?? ""));
+        $normalizedDetails = App\Aplicacao\DetalhesHeartbeatInstalacao::normalizar(
+            $deviceType,
+            $status,
+            $heartbeat["details"] ?? null,
+        );
+        if ($ageMs !== false && $ageMs !== null) {
+            $normalizedDetails["device_age_ms"] = min((int) $ageMs, 2_592_000_000);
+        }
         $details = json_encode(
-            App\Aplicacao\DetalhesHeartbeatInstalacao::normalizar(
-                $deviceType,
-                $status,
-                $heartbeat["details"] ?? null,
-            ),
+            $normalizedDetails,
             JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR,
         );
         $upsert->execute([

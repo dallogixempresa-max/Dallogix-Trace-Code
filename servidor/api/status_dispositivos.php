@@ -16,7 +16,7 @@ if ($usuario["company_id"] === null) {
 session_write_close();
 $devices = (new ServicoMonitoramento(obter_conexao_banco()))->obterStatusDispositivos(
     (int) $usuario["company_id"],
-    limite_sinal_clp_segundos(),
-    limite_sinal_scanner_segundos(),
+    limite_sinal_monitoramento_segundos(limite_sinal_clp_segundos()),
+    limite_sinal_monitoramento_segundos(limite_sinal_scanner_segundos()),
 );
 responder_json(["data" => $devices]);

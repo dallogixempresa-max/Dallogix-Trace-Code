@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioStatusSincronizacao.php";
+require_once __DIR__ . "/../../src/Aplicacao/PainelTecnicoCentral.php";
 
+use App\Aplicacao\PainelTecnicoCentral;
 use App\Persistencia\RepositorioStatusSincronizacao;
 
 $user = require_session_user();
@@ -58,6 +60,8 @@ $installation->execute(["company_id" => $user["company_id"]]);
 $installationStatus = $installation->fetch() ?: null;
 $centralMode = !trace_e_instalacao_local();
 $centralPcStatus = null;
+$centralPcs = null;
+$pcSignalLimitSeconds = max(5, min(300, (int) (getenv("HEALTH_DEVICE_STALE_SECONDS") ?: 30)));
 if ($centralMode) {
     $industrialPcTableAvailable = (bool) $pdo->query(
         "SELECT 1 FROM information_schema.tables
@@ -65,14 +69,21 @@ if ($centralMode) {
          LIMIT 1",
     )->fetchColumn();
     if ($industrialPcTableAvailable) {
+        // Um registro por PC/Dala; o indicador agregado segue o pior caso,
+        // para um PC parado não ficar escondido atrás de outro online.
         $centralPc = $pdo->prepare(
-            "SELECT status, last_seen_at
-             FROM instalacoes_industriais
-             WHERE company_id = :company_id AND sync_token_hash IS NOT NULL
-             ORDER BY last_seen_at DESC, id DESC LIMIT 1",
+            "SELECT p.id, p.name, p.equipment_id, e.name AS equipment_name, e.equipment_code,
+                    p.status, p.last_seen_at, p.details,
+                    CASE WHEN p.last_seen_at IS NULL THEN NULL
+                         ELSE TIMESTAMPDIFF(SECOND, p.last_seen_at, NOW(3)) END AS age_seconds
+             FROM instalacoes_industriais p
+             LEFT JOIN equipamentos e ON e.id = p.equipment_id AND e.company_id = p.company_id
+             WHERE p.company_id = :company_id AND p.sync_token_hash IS NOT NULL AND p.archived_at IS NULL
+             ORDER BY e.equipment_code, p.id",
         );
         $centralPc->execute(["company_id" => $user["company_id"]]);
-        $centralPcStatus = $centralPc->fetch() ?: null;
+        $centralPcs = PainelTecnicoCentral::resumirPcs($centralPc->fetchAll(), $pcSignalLimitSeconds);
+        $centralPcStatus = $centralPcs["pcs"] === [] ? null : $centralPcs;
     }
 }
 $installationRegistered = $installationStatus !== null || $centralPcStatus !== null;
@@ -83,7 +94,7 @@ $lastSyncAt = $centralMode
     ? ($centralPcStatus["last_seen_at"] ?? null)
     : ($installationStatus["last_remote_sync_at"] ?? null);
 $lastSyncError = $centralMode
-    ? ""
+    ? trim((string) ($centralPcs["last_error"] ?? ""))
     : trim((string) ($installationStatus["last_remote_sync_error"] ?? ""));
 $lastSyncAgeSeconds = null;
 if ($lastSyncAt !== null && trim((string) $lastSyncAt) !== "") {
@@ -97,9 +108,10 @@ if ($lastSyncAt !== null && trim((string) $lastSyncAt) !== "") {
         $lastSyncAgeSeconds = null;
     }
 }
-$pcSignalLimitSeconds = max(5, min(300, (int) (getenv("HEALTH_DEVICE_STALE_SECONDS") ?: 30)));
 $reportedPcStatus = strtoupper(trim((string) ($centralPcStatus["status"] ?? "")));
-if ($reportedPcStatus === "ERRO") {
+if ($centralMode && $centralPcs !== null && $centralPcs["pcs"] !== []) {
+    $pcStatus = $centralPcs["status"];
+} elseif ($reportedPcStatus === "ERRO") {
     $pcStatus = "ERRO";
 } elseif ($lastSyncAgeSeconds !== null && $lastSyncAgeSeconds <= $pcSignalLimitSeconds && $lastSyncError === "") {
     $pcStatus = "ONLINE";
@@ -119,6 +131,7 @@ $centralSync = [
     "last_sync_age_seconds" => $lastSyncAgeSeconds,
     "pc_signal_limit_seconds" => $pcSignalLimitSeconds,
     "last_error" => $lastSyncError !== "" ? $lastSyncError : null,
+    "pcs" => $centralPcs["pcs"] ?? [],
 ];
 
 json_response([
