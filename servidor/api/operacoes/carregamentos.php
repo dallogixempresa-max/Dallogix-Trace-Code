@@ -6,6 +6,7 @@ require_once __DIR__ . "/../../configuracao/bootstrap.php";
 require_once __DIR__ . "/../../src/Aplicacao/PoliticaVinculoDala.php";
 require_once __DIR__ . "/../../src/Aplicacao/ServicoMonitoramento.php";
 require_once __DIR__ . "/vinculo_leitor.php";
+require_once __DIR__ . "/../../src/Aplicacao/ReatribuicaoDestinoRomaneio.php";
 
 use App\Aplicacao\ServicoMonitoramento;
 
@@ -235,6 +236,64 @@ try {
             409,
         );
     }
+    // [romaneios] Preparar no central numa Dala de outro PC reatribui o romaneio
+    // (com confirmação explícita quando ele já tinha destino). O PC antigo deixa
+    // de oferecê-lo pelo aviso romaneios_reatribuidos do instantâneo.
+    $reassignment = trace_e_instalacao_local()
+        ? ["action" => "none"]
+        : \App\Aplicacao\ReatribuicaoDestinoRomaneio::paraPreparacao(
+            $pdo,
+            (int) $usuarioAtor["company_id"],
+            (int) $romaneioId,
+            (int) $equipmentId,
+            filter_var($payload["reassign_installation"] ?? false, FILTER_VALIDATE_BOOLEAN),
+        );
+    if (!\App\Aplicacao\ReatribuicaoDestinoRomaneio::perfilPodeAplicar((string) $usuarioAtor["role"], $reassignment)) {
+        $pdo->rollBack();
+        $fromName = \App\Aplicacao\ReatribuicaoDestinoRomaneio::nomeInstalacao($pdo, (int) $usuarioAtor["company_id"], $reassignment["from"]);
+        responder_json(
+            [
+                "error" => "Este romaneio está destinado ao PC " . ($fromName ?? "#" . $reassignment["from"])
+                    . ". Peça à supervisão para transferi-lo ao PC " . $reassignment["to_name"]
+                    . " ou prepare o carregamento numa Dala desse PC.",
+                "code" => "REASSIGN_FORBIDDEN",
+            ],
+            403,
+        );
+    }
+    if ($reassignment["action"] === "confirm") {
+        $pdo->rollBack();
+        $fromName = \App\Aplicacao\ReatribuicaoDestinoRomaneio::nomeInstalacao($pdo, (int) $usuarioAtor["company_id"], $reassignment["from"]);
+        responder_json(
+            [
+                "error" => "Este romaneio está destinado ao PC " . ($fromName ?? "#" . $reassignment["from"])
+                    . ". Confirme para transferi-lo ao PC " . $reassignment["to_name"]
+                    . "; o PC anterior deixará de oferecê-lo.",
+                "code" => "REASSIGN_REQUIRED",
+                "from_installation_id" => $reassignment["from"],
+                "from_installation_name" => $fromName,
+                "to_installation_id" => $reassignment["to"],
+                "to_installation_name" => $reassignment["to_name"],
+            ],
+            409,
+        );
+    }
+    if ($reassignment["action"] === "assign") {
+        \App\Aplicacao\ReatribuicaoDestinoRomaneio::atribuir(
+            $pdo,
+            (int) $usuarioAtor["company_id"],
+            (int) $romaneioId,
+            $reassignment["to"],
+        );
+        record_operational_event(
+            $pdo,
+            $usuarioAtor,
+            "ROMANEIO_REATRIBUIDO",
+            "romaneio",
+            (int) $romaneioId,
+            ["from_installation_id" => $reassignment["from"], "to_installation_id" => $reassignment["to"], "origin" => "PREPARACAO_CARREGAMENTO"],
+        );
+    }
     $insert = $pdo->prepare(
         'INSERT INTO carregamentos (company_id, equipment_id, romaneio_id, truck_id, state, started_at) VALUES (:company_id, :equipment_id, :romaneio_id, :truck_id, \'PREPARANDO\', NOW())',
     );
@@ -268,6 +327,11 @@ try {
 } catch (Throwable $exception) {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();
+    }
+    if (($reassignment["action"] ?? "") === "assign"
+        && $exception instanceof PDOException && (int) ($exception->errorInfo[1] ?? 0) === 1062) {
+        // [romaneios] Reatribuição: o PC de destino já tem romaneio com este número.
+        responder_json(["error" => "O PC desta Dala já possui um romaneio com este número."], 409);
     }
     error_log("Loading preparation failed: " . $exception->getMessage());
     responder_json(

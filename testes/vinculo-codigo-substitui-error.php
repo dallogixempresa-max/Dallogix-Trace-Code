@@ -11,7 +11,7 @@ require __DIR__ . '/../servidor/src/Aplicacao/ClassificadorLeitura.php';
 date_default_timezone_set('America/Sao_Paulo');
 putenv('TRACE_SENSOR_TO_READER_DISTANCE_M=0.125');
 putenv('TRACE_SCANNER_NO_READ_TIMEOUT_MS=1500');
-putenv('TRACE_SCANNER_LINK_MODE');
+putenv('TRACE_SCANNER_LINK_MODE=sequencial'); // este teste cobre o modo sequencial (o padrão agora é o PDV)
 putenv('TRACE_SCANNER_VALID_REPLACES_ERROR');
 putenv('TRACE_SCANNER_PULSE_BEFORE_READ_TOLERANCE_MS');
 
@@ -245,7 +245,7 @@ confere(codigo($db, $base + 1200)[0] === 'sem_passagem', 'TRACE_SCANNER_VALID_RE
 putenv('TRACE_SCANNER_VALID_REPLACES_ERROR');
 putenv('TRACE_SCANNER_LINK_MODE=janela');
 confere(trace_scanner_error_upgrade_candidate($db, EMPRESA, CARREGAMENTO, DALA, $base + 1200, true) === null, 'Modo janela não substitui.');
-putenv('TRACE_SCANNER_LINK_MODE');
+putenv('TRACE_SCANNER_LINK_MODE=sequencial'); // este teste cobre o modo sequencial (o padrão agora é o PDV)
 confere(codigo($db, $base + 1200)[0] === 'substitui', 'Religada, a mesma situação substitui.');
 confere(trace_scanner_error_upgrade_candidate($db, EMPRESA, 2, DALA, $base + 1200, true) === null, 'Outro carregamento não enxerga a passagem.');
 confere(trace_scanner_error_upgrade_candidate($db, 99, CARREGAMENTO, DALA, $base + 1200, true) === null, 'Outra empresa não enxerga a leitura.');
@@ -290,6 +290,6 @@ grava($db, 1, 'error');
 confere(codigo($db, $base + 1000)[0] === 'sem_passagem', 'Antes do pulso: o código da saca seguinte espera o próprio pulso, não troca o ERROR anterior.');
 passagem($db, 2, $base + 1400);
 confere(codigo($db, $base + 1000) === ['passagem', 2], 'Antes do pulso: com o pulso dela, o código liga à saca seguinte.');
-putenv('TRACE_SCANNER_LINK_MODE');
+putenv('TRACE_SCANNER_LINK_MODE=sequencial'); // este teste cobre o modo sequencial (o padrão agora é o PDV)
 
 echo "OK vinculo-codigo-substitui-error ({$verificacoes} verificações)\n";

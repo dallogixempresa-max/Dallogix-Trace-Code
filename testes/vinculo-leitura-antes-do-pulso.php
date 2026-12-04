@@ -65,9 +65,9 @@ function confere(bool $ok, string $mensagem): void
 
 $base = 1795116546000;
 
-// Configuração: aceita hífen e maiúsculas; sem a chave continua a fila sequencial.
+// Configuração: aceita hífen e maiúsculas; sem a chave vale o padrão PDV (leitor).
 putenv('TRACE_SCANNER_LINK_MODE');
-confere(trace_scanner_link_mode() === 'sequencial', 'Sem configuração o padrão continua sequencial.');
+confere(trace_scanner_link_mode() === 'leitor', 'Sem configuração o padrão é o PDV (leitor).');
 confere(trace_scanner_association_wait_ms() === 3000, 'Fora do modo novo a tela continua esperando 3 s.');
 putenv('TRACE_SCANNER_LINK_MODE=Leitura-Antes-Do-Pulso');
 confere(trace_scanner_link_mode() === 'leitura_antes_do_pulso', 'O modo novo aceita hífen e maiúsculas.');

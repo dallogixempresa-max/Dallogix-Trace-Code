@@ -7,18 +7,17 @@ const payload = await readFile(new URL("../servidor/src/Persistencia/Repositorio
 const bloco = (inicio) => sync.slice(sync.indexOf(inicio), sync.indexOf("\n        if (", sync.indexOf(inicio) + inicio.length));
 
 test("usuário criado ou alterado no PC vai ao Central com o hash da senha, nunca a senha", () => {
-  assert.match(payload, /in_array\(\$action, \["USUARIO_CRIADO", "USUARIO_ATUALIZADO"\], true\)/);
-  assert.match(payload, /SELECT email, name, role, active, password_hash, must_change_password\s+FROM usuarios WHERE id = :id AND company_id = :company_id/);
+  assert.match(payload, /in_array\(\$action, \["USUARIO_CRIADO", "USUARIO_ATUALIZADO", "SENHA_ATUALIZADA"\], true\)/);
+  assert.match(payload, /SELECT email, name, role, active, password_hash, must_change_password, remote_user_id\s+FROM usuarios WHERE id = :id AND company_id = :company_id/);
   assert.doesNotMatch(payload, /"password"\s*=>/);
 });
 
-test("Central cria ou atualiza o login só da própria empresa e só perfis da empresa", () => {
-  const b = bloco('if (in_array($action, ["USUARIO_CRIADO", "USUARIO_ATUALIZADO"], true)) {');
-  assert.match(b, /in_array\(\$userRole, \["ADMIN_EMPRESA", "USUARIO"\], true\)/);
-  assert.match(b, /INSERT INTO usuarios \(company_id, name, email, password_hash, role, active, must_change_password\)/);
-  assert.match(b, /elseif \(\(int\) \(\$existingUser\["company_id"\] \?\? 0\) === \$companyId\)/);
-  assert.match(b, /WHERE id = :id AND company_id = :company_id/);
-  assert.match(b, /\\\$2\[aby\]/, "só aceita hash bcrypt");
+test("Central aplica o login vindo do PC pelo repositório de usuários (só empresa, sem administrador)", () => {
+  const b = bloco('if (in_array($action, ["USUARIO_CRIADO", "USUARIO_ATUALIZADO", "SENHA_ATUALIZADA"], true)) {');
+  assert.match(b, /\$userSyncRepository->aplicarEventoDoPc\(\s*\$companyId,\s*\$installationId,/);
+  assert.match(b, /\$replay,/);
+  assert.match(b, /"\[redigido\]"/, "a auditoria não guarda o hash");
+  assert.doesNotMatch(b, /UPDATE usuarios/);
 });
 
 test("carregamento cancelado no PC é finalizado no Central", () => {

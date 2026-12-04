@@ -109,33 +109,94 @@ final class RepositorioCarregamentosEventos
         return (int) $this->connection->lastInsertId();
     }
 
-    public function desvincularDala(int $companyId, int $loadingId): void
+    /**
+     * [romaneios] Evento atrasado do PC não reabre carregamento que o central
+     * já encerrou ou cancelou.
+     *
+     * @return bool false quando o carregamento já estava FINALIZADO no central
+     */
+    public function desvincularDala(int $companyId, int $loadingId): bool
     {
         $this->connection->prepare(
             "UPDATE carregamentos
              SET equipment_id = NULL, state = 'AGUARDANDO', started_at = NULL
-             WHERE id = :id AND company_id = :company_id",
+             WHERE id = :id AND company_id = :company_id AND state <> 'FINALIZADO'",
         )->execute(["id" => $loadingId, "company_id" => $companyId]);
+
+        return $this->obterEstado($companyId, $loadingId) !== "FINALIZADO";
     }
 
-    public function vincularDala(int $companyId, int $loadingId, int $equipmentId): void
+    /**
+     * @return bool false quando o carregamento já estava FINALIZADO no central
+     */
+    public function vincularDala(int $companyId, int $loadingId, int $equipmentId): bool
     {
         $this->connection->prepare(
             "UPDATE carregamentos
              SET equipment_id = :equipment_id, state = 'AGUARDANDO', started_at = NULL
-             WHERE id = :id AND company_id = :company_id",
+             WHERE id = :id AND company_id = :company_id AND state <> 'FINALIZADO'",
         )->execute([
             "equipment_id" => $equipmentId,
             "id" => $loadingId,
             "company_id" => $companyId,
         ]);
+
+        return $this->obterEstado($companyId, $loadingId) !== "FINALIZADO";
     }
 
-    public function atualizarEstado(int $companyId, int $loadingId, string $state): void
+    /**
+     * Estado vindo do PC. Um evento atrasado (fila parada por falta de rede)
+     * não reabre um carregamento que o central já encerrou ou cancelou.
+     *
+     * @return bool false quando o carregamento já estava FINALIZADO no central
+     */
+    public function atualizarEstado(int $companyId, int $loadingId, string $state): bool
     {
-        $this->connection->prepare(
-            "UPDATE carregamentos SET state = :state WHERE id = :id AND company_id = :company_id",
-        )->execute(["state" => $state, "id" => $loadingId, "company_id" => $companyId]);
+        $statement = $this->connection->prepare(
+            "UPDATE carregamentos SET state = :state
+             WHERE id = :id AND company_id = :company_id AND state <> 'FINALIZADO'",
+        );
+        $statement->execute(["state" => $state, "id" => $loadingId, "company_id" => $companyId]);
+        if ($statement->rowCount() > 0) {
+            return true;
+        }
+        // rowCount() do MySQL conta só linhas alteradas: o mesmo estado repetido
+        // também dá 0 e não é um evento ignorado.
+        return $this->obterEstado($companyId, $loadingId) !== "FINALIZADO";
+    }
+
+    public function obterEstado(int $companyId, int $loadingId): ?string
+    {
+        $statement = $this->connection->prepare(
+            "SELECT state FROM carregamentos WHERE id = :id AND company_id = :company_id LIMIT 1",
+        );
+        $statement->execute(["id" => $loadingId, "company_id" => $companyId]);
+        $state = $statement->fetchColumn();
+
+        return $state === false ? null : strtoupper((string) $state);
+    }
+
+    /**
+     * Outro carregamento ainda ativo para o mesmo romaneio e caminhão. O mesmo
+     * caminhão não pode estar em operação em duas Dalas ao mesmo tempo.
+     */
+    public function localizarOutroAtivoDoCaminhao(int $companyId, int $manifestId, int $truckId, ?int $exceptLoadingId): ?int
+    {
+        $statement = $this->connection->prepare(
+            "SELECT id FROM carregamentos
+             WHERE company_id = :company_id AND romaneio_id = :romaneio_id AND truck_id = :truck_id
+               AND state <> 'FINALIZADO' AND id <> :except_id
+             ORDER BY id LIMIT 1",
+        );
+        $statement->execute([
+            "company_id" => $companyId,
+            "romaneio_id" => $manifestId,
+            "truck_id" => $truckId,
+            "except_id" => $exceptLoadingId ?? 0,
+        ]);
+        $id = $statement->fetchColumn();
+
+        return $id === false ? null : (int) $id;
     }
 
     /**
@@ -160,6 +221,20 @@ final class RepositorioCarregamentosEventos
             "UPDATE carregamentos SET state = 'FINALIZADO', finished_at = COALESCE(finished_at, NOW())
              WHERE id = :id AND company_id = :company_id",
         )->execute(["id" => $loadingId, "company_id" => $companyId]);
+    }
+
+    /** Carregamento do PC recusado porque o caminhão já opera em outra Dala. */
+    public function registrarConflito(
+        int $companyId,
+        int $loadingId,
+        string $justification = "RECUSADO: CAMINHÃO JÁ EM CARREGAMENTO EM OUTRA DALA",
+    ): void {
+        $this->connection->prepare(
+            "UPDATE carregamentos
+             SET state = 'FINALIZADO', finished_at = COALESCE(finished_at, NOW()),
+                 finish_justification = COALESCE(finish_justification, :justification)
+             WHERE id = :id AND company_id = :company_id",
+        )->execute(["id" => $loadingId, "company_id" => $companyId, "justification" => $justification]);
     }
 
     public function finalizarPorRomaneio(int $companyId, int $manifestId): void

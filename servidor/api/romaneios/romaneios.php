@@ -9,8 +9,10 @@ require_once __DIR__ . "/../../src/Persistencia/RepositorioRomaneiosLista.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioItensRomaneio.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioProdutosRomaneio.php";
 require_once __DIR__ . "/../../src/Aplicacao/ResolvedorInstalacaoDestinatariaRomaneio.php";
+require_once __DIR__ . "/../../src/Aplicacao/ReatribuicaoDestinoRomaneio.php";
 require_once __DIR__ . "/../../src/Aplicacao/ValidadorEvidenciasOperacionais.php";
 
+use App\Aplicacao\ReatribuicaoDestinoRomaneio;
 use App\Aplicacao\ResolvedorInstalacaoDestinatariaRomaneio;
 use App\Aplicacao\ValidadorEvidenciasOperacionais;
 use App\Persistencia\RepositorioRomaneiosLista;
@@ -65,13 +67,32 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
                     COALESCE((SELECT COUNT(*) FROM eventos_sensor s JOIN carregamentos c5 ON c5.id = s.carregamento_id WHERE c5.romaneio_id = r.id AND c5.company_id = r.company_id AND s.conta_na_meta = 1 AND EXISTS (SELECT 1 FROM leituras lc WHERE lc.sensor_event_id = s.id AND lc.conta_na_meta = 1)), 0) AS detected_quantity,
                     (SELECT COUNT(*) FROM carregamentos c6 WHERE c6.romaneio_id = r.id AND c6.company_id = r.company_id) AS loading_count,
                     (SELECT COUNT(*) FROM solicitacoes_imagens_evidencia i JOIN carregamentos c7 ON c7.id = i.carregamento_id WHERE c7.romaneio_id = r.id AND c7.company_id = r.company_id AND i.status IN ('PENDENTE','CAPTURANDO')) AS pending_evidence_count,
-                    (SELECT c8.id FROM carregamentos c8 WHERE c8.romaneio_id = r.id AND c8.company_id = r.company_id AND c8.state <> 'FINALIZADO' AND r.status NOT IN ('FINALIZADO', 'CANCELADO') ORDER BY c8.id DESC LIMIT 1) AS active_loading_id
-             FROM romaneios r WHERE r.id = :id AND r.company_id = :company_id LIMIT 1",
+                    (SELECT c8.id FROM carregamentos c8 WHERE c8.romaneio_id = r.id AND c8.company_id = r.company_id AND c8.state <> 'FINALIZADO' AND r.status NOT IN ('FINALIZADO', 'CANCELADO') ORDER BY c8.id DESC LIMIT 1) AS active_loading_id,
+                    -- [romaneios] Destino (PC atribuído ou PC de origem) e origem.
+                    r.assigned_installation_id,
+                    COALESCE(r.assigned_installation_id, r.remote_installation_id) AS destination_installation_id,
+                    COALESCE(di.name, oi.name) AS destination_installation_name,
+                    COALESCE(de.name, oe.name) AS destination_equipment_name,
+                    r.remote_installation_id AS origin_installation_id,
+                    oi.name AS origin_installation_name,
+                    oe.name AS origin_equipment_name
+             FROM romaneios r
+             LEFT JOIN instalacoes_industriais di ON di.id = r.assigned_installation_id AND di.company_id = r.company_id
+             LEFT JOIN equipamentos de ON de.id = di.equipment_id
+             LEFT JOIN instalacoes_industriais oi ON oi.id = r.remote_installation_id AND oi.company_id = r.company_id
+             LEFT JOIN equipamentos oe ON oe.id = oi.equipment_id
+             WHERE r.id = :id AND r.company_id = :company_id LIMIT 1",
         );
         $header->execute(["id" => $detailId, "company_id" => $companyId]);
         $romaneio = $header->fetch();
         if (!$romaneio) {
             responder_json(["error" => "Romaneio não encontrado."], 404);
+        }
+        if (trace_e_instalacao_local()) {
+            // [romaneios] Destino/origem por PC só fazem sentido no central.
+            foreach (["assigned_installation_id", "destination_installation_id", "destination_installation_name", "destination_equipment_name", "origin_installation_id", "origin_installation_name", "origin_equipment_name"] as $centralOnlyField) {
+                unset($romaneio[$centralOnlyField]);
+            }
         }
 
         $items = $pdo->prepare(
@@ -129,6 +150,17 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
     $offset = ($page - 1) * $perPage;
     $allowedStatuses = ["IMPORTADO", "AGUARDANDO", "EM_ANDAMENTO", "FINALIZADO", "CANCELADO"];
 
+    // [romaneios] Filtro por Dala/PC de destino: id do PC ou "none" (sem PC fixo).
+    $rawInstallationFilter = trim((string) ($_GET["installation_id"] ?? ""));
+    $installationFilter = null;
+    if ($rawInstallationFilter === "none") {
+        $installationFilter = "none";
+    } elseif ($rawInstallationFilter !== "") {
+        $installationFilter = filter_var($rawInstallationFilter, FILTER_VALIDATE_INT, ["options" => ["min_range" => 1]]);
+        if ($installationFilter === false) {
+            responder_json(["error" => "Dala/PC inválido."], 422);
+        }
+    }
     if ($dateFrom !== null && $dateTo !== null && $dateFrom > $dateTo) {
         responder_json(["error" => "Data inicial não pode ser posterior à data final."], 422);
     }
@@ -153,6 +185,7 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
         "number" => $number,
         "expedidor" => $expedidor,
         "status" => $status !== "" ? $status : null,
+        "installation" => $installationFilter,
     ];
     $repository = new RepositorioRomaneiosLista($pdo);
     $total = $repository->contar($companyId, $filters);
@@ -419,6 +452,41 @@ if ($_SERVER["REQUEST_METHOD"] === "PATCH") {
                 responder_json(["error" => "Só é possível editar um romaneio antes de iniciar o carregamento."], 409);
             }
 
+            // [romaneios] Troca da Dala/PC de destino pelo admin no central, antes
+            // do carregamento. null = sem PC fixo. Ausente mantém o destino atual
+            // (PC e telas antigas). O PC anterior deixa de oferecer o romaneio
+            // pelo aviso romaneios_reatribuidos do instantâneo.
+            $destinationChange = null;
+            if (array_key_exists("installation_id", $payload) && !trace_e_instalacao_local()) {
+                $rawDestination = $payload["installation_id"];
+                if ($rawDestination !== null && $rawDestination !== ""
+                    && filter_var($rawDestination, FILTER_VALIDATE_INT, ["options" => ["min_range" => 1]]) === false) {
+                    $pdo->rollBack();
+                    responder_json(["error" => "Instalação industrial não encontrada ou inacessível."], 422);
+                }
+                try {
+                    $newDestination = ($rawDestination === null || $rawDestination === "")
+                        ? null
+                        : ResolvedorInstalacaoDestinatariaRomaneio::resolver($pdo, $companyId, (int) $usuarioAtor["id"], $rawDestination);
+                } catch (DomainException $exception) {
+                    $pdo->rollBack();
+                    responder_json(["error" => $exception->getMessage()], 422);
+                }
+                if ($rawDestination !== null && $rawDestination !== "" && $newDestination === null) {
+                    $pdo->rollBack();
+                    responder_json(["error" => "Instalação industrial não encontrada ou inacessível."], 422);
+                }
+                $currentDestination = ReatribuicaoDestinoRomaneio::destinoAtual($pdo, $companyId, (int) $romaneioId);
+                if ($currentDestination !== null && $currentDestination["assigned"] !== $newDestination) {
+                    ReatribuicaoDestinoRomaneio::atribuir($pdo, $companyId, (int) $romaneioId, $newDestination);
+                    $destinationChange = [
+                        "from_installation_id" => $currentDestination["effective"],
+                        "to_installation_id" => $newDestination,
+                        "origin" => "EDICAO_ROMANEIO",
+                    ];
+                }
+            }
+
             $productIds = array_values(array_unique(array_map(
                 static fn (array $item): int => (int) $item["product_id"],
                 $normalizedItems,
@@ -480,8 +548,15 @@ if ($_SERVER["REQUEST_METHOD"] === "PATCH") {
                 "ROMANEIO_ATUALIZADO",
                 "romaneio",
                 (int) $romaneioId,
-                ["items" => count($normalizedItems)],
+                // edited_in marca a edição feita no central: só ela faz o
+                // instantâneo devolver ao PC de origem o romaneio criado nele.
+                trace_e_instalacao_local()
+                    ? ["items" => count($normalizedItems)]
+                    : ["items" => count($normalizedItems), "edited_in" => "CENTRAL"],
             );
+            if ($destinationChange !== null) {
+                record_operational_event($pdo, $usuarioAtor, "ROMANEIO_REATRIBUIDO", "romaneio", (int) $romaneioId, $destinationChange);
+            }
             $pdo->commit();
             responder_json(["data" => ["id" => (int) $romaneioId, "status" => $romaneio["status"]]]);
         } catch (PDOException $exception) {

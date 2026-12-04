@@ -27,6 +27,9 @@ final class ServicoSincronizacao
     private readonly RepositorioPayloadSincronizacao $payloadSincronizacao;
     private readonly RepositorioMapeamentosSincronizacao $repositorioMapeamentos;
     private readonly RepositorioInstalacaoLocal $repositorioInstalacaoLocal;
+    /** Janela do reenvio único de ocorrências e retornos já entregues. */
+    public const DIAS_REENVIO_OCORRENCIAS_RETORNOS = 30;
+
     private bool $configuracaoInstalacaoCarregada = false;
     /** @var array{company_id:?int,sync_token:?string}|null */
     private ?array $configuracaoInstalacao = null;
@@ -134,6 +137,66 @@ final class ServicoSincronizacao
             $saveCount = $this->connection->prepare(
                 "UPDATE sync_backfill_runs SET affected_events = :affected_events
                  WHERE backfill_key = 'replay_sensor_read_link_202611'",
+            );
+            $saveCount->execute(["affected_events" => $affected]);
+            $this->connection->commit();
+
+            return $affected;
+        } catch (\Throwable $exception) {
+            if ($this->connection->inTransaction()) {
+                $this->connection->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
+    /**
+     * Frente operacional: reenvia uma vez as ocorrências e os retornos já
+     * entregues. O Central antigo só os auditava; o Central atual grava a
+     * ocorrência e o retorno de forma idempotente pelo event_uuid.
+     *
+     * Só é chamado por ServicoSincronizacaoRemota depois que o instantâneo do
+     * Central anuncia a capacidade "ocorrencias_retornos": com Central antigo
+     * o marcador não é gravado e o reenvio fica para quando ele for atualizado.
+     * Limita-se aos últimos DIAS_REENVIO_OCORRENCIAS_RETORNOS dias para o
+     * histórico não atrasar a leitura e a contagem depois do deploy.
+     */
+    public function reenfileirarOcorrenciasERetornosEnviadosUmaVez(): int
+    {
+        if (!function_exists("\\trace_e_instalacao_local") || !\trace_e_instalacao_local()) {
+            return 0;
+        }
+
+        $this->connection->beginTransaction();
+        try {
+            $marker = $this->connection->prepare(
+                "INSERT IGNORE INTO sync_backfill_runs (backfill_key)
+                 VALUES ('replay_ocorrencias_retornos_202612')",
+            );
+            $marker->execute();
+            if ($marker->rowCount() !== 1) {
+                $this->connection->commit();
+                return 0;
+            }
+
+            $requeue = $this->connection->prepare(
+                "UPDATE fila_sincronizacao
+                 SET status = 'PENDENTE', attempts = 0, transient_attempts = 0,
+                     last_error = NULL, available_at = NOW(), processing_started_at = NULL
+                 WHERE status = 'ENVIADO'
+                   AND created_at >= NOW() - INTERVAL " . self::DIAS_REENVIO_OCORRENCIAS_RETORNOS . " DAY
+                   AND ((aggregate_type = 'ocorrencia'
+                         AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.action'))
+                             IN ('OCORRENCIA_REGISTRADA', 'FALHA_SEM_LEITURA', 'PRODUTO_INCORRETO'))
+                     OR (aggregate_type = 'retorno'
+                         AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.action')) = 'RETORNO_REGISTRADO'))",
+            );
+            $requeue->execute();
+            $affected = $requeue->rowCount();
+
+            $saveCount = $this->connection->prepare(
+                "UPDATE sync_backfill_runs SET affected_events = :affected_events
+                 WHERE backfill_key = 'replay_ocorrencias_retornos_202612'",
             );
             $saveCount->execute(["affected_events" => $affected]);
             $this->connection->commit();
@@ -393,7 +456,7 @@ final class ServicoSincronizacao
             }
             if ($batchUrl !== "") {
                 $result = $this->loteContemRelatorio($events)
-                    ? $this->entregarLotePorEvento($events, $remoteUrl, "", false)
+                    ? $this->entregarLoteSeparandoArquivos($events, $remoteUrl)
                     : $this->entregarLote($events, $remoteUrl);
                 $summary["sent"] += (int) ($result["sent"] ?? 0);
                 $summary["failed"] += (int) ($result["failed"] ?? 0);
@@ -438,8 +501,6 @@ final class ServicoSincronizacao
             try {
                 $this->repositorioMapeamentos->aplicar([$event], (array) ($result["response"] ?? []));
                 $this->marcarComoEnviados([$event]);
-                $this->limparSnapshotRelatorio($event);
-                return ["processed" => true, "status" => "ENVIADO", "id" => $id];
             } catch (\Throwable $exception) {
                 $this->marcarComoFalha(
                     [$event],
@@ -455,6 +516,10 @@ final class ServicoSincronizacao
                     "http_code" => (int) ($result["http_code"] ?? 0),
                 ];
             }
+            // Fora do try acima: o evento já está ENVIADO. A limpeza do
+            // snapshot é só arrumação e não pode marcar falha nele.
+            $this->limparSnapshotRelatorio($event);
+            return ["processed" => true, "status" => "ENVIADO", "id" => $id];
         }
 
         $error = $result["error"];
@@ -569,6 +634,13 @@ final class ServicoSincronizacao
         if (is_array($payload) && ($payload["action"] ?? "") === "RELATORIO_AUDITORIA_PUBLICADO") {
             return $this->enviarRelatorioRemoto($event, $remoteUrl, $payload);
         }
+        // Frente operacional: a foto de falha sobe ao Central junto com o evento.
+        if (is_array($payload) && ($payload["action"] ?? "") === "KEYENCE_IMAGEM_EVIDENCIA_RECEBIDA") {
+            $imageResult = $this->enviarImagemEvidenciaRemota($event, $remoteUrl, $payload);
+            if ($imageResult !== null) {
+                return $imageResult;
+            }
+        }
 
         $body = json_encode([
             "event_uuid" => $event["event_uuid"],
@@ -648,16 +720,125 @@ final class ServicoSincronizacao
         );
     }
 
+    /**
+     * Frente operacional: envia o JPEG da foto de falha com o evento no
+     * cabeçalho X-Trace-Event. Retorna null para seguir com o JSON comum quando
+     * o arquivo não está disponível ou íntegro no PC, ou quando o Central ainda
+     * não aceita a foto (HTTP 415): o evento chega e a foto continua no PC.
+     *
+     * @param array<string,mixed> $payload
+     * @return array{ok:bool,error:string,http_code:int,response?:array<string,mixed>}|null
+     */
+    private function enviarImagemEvidenciaRemota(array $event, string $remoteUrl, array $payload): ?array
+    {
+        $data = is_array($payload["data"] ?? null) ? $payload["data"] : [];
+        $image = is_array($data["image"] ?? null) ? $data["image"] : [];
+        $expectedHash = strtolower(trim((string) ($image["sha256"] ?? "")));
+        $relativePath = trim((string) ($image["path"] ?? ""));
+        if (preg_match('/\A[a-f0-9]{64}\z/', $expectedHash) !== 1 || $relativePath === "") {
+            return null;
+        }
+        $path = trace_image_storage_path(dirname(__DIR__, 3) . "/armazenamento", $relativePath);
+        $size = $path === null ? false : filesize($path);
+        if ($path === null || $size === false || $size < 1 || $size > 10 * 1024 * 1024) {
+            return null;
+        }
+        $body = file_get_contents($path);
+        if (!is_string($body) || strlen($body) !== (int) $size || !hash_equals($expectedHash, hash("sha256", $body))) {
+            return null;
+        }
+        $eventJson = json_encode([
+            "event_uuid" => $event["event_uuid"],
+            "company_id" => $this->idEmpresaRemota($event),
+            "aggregate_type" => $event["aggregate_type"],
+            "aggregate_id" => (int) $event["aggregate_id"],
+            "payload" => $payload,
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $result = $this->clienteHttp->postarArquivo(
+            $remoteUrl,
+            $body,
+            $this->obterTokenRemoto((int) $event["company_id"]),
+            ["X-Trace-Event" => base64_encode($eventJson)],
+            "image/jpeg",
+        );
+        if ($result["ok"] !== true && (int) ($result["http_code"] ?? 0) === 415) {
+            return null;
+        }
+
+        return $result;
+    }
+
     /** @param list<array<string,mixed>> $events */
     private function loteContemRelatorio(array $events): bool
     {
         foreach ($events as $event) {
-            $payload = json_decode((string) ($event["payload"] ?? ""), true);
-            if (is_array($payload) && ($payload["action"] ?? "") === "RELATORIO_AUDITORIA_PUBLICADO") {
+            if ($this->eventoEnviaArquivo($event)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * PDF do romaneio e foto de falha vão em requisição própria
+     * (enviarEventoRemoto). Os demais eventos do lote seguem juntos em um único
+     * POST, na mesma ordem da reserva, para a leitura e a contagem não
+     * esperarem dezenas de requisições quando há foto no lote.
+     *
+     * @param list<array<string,mixed>> $events
+     * @return array{processed:bool,status:string,id:int,sent:int,failed:int,error?:string|null}
+     */
+    private function entregarLoteSeparandoArquivos(array $events, string $remoteUrl): array
+    {
+        $sent = 0;
+        $failed = 0;
+        $errors = [];
+        $segment = [];
+        $flush = function () use (&$segment, &$sent, &$failed, &$errors, $remoteUrl): void {
+            if ($segment === []) {
+                return;
+            }
+            $result = $this->entregarLote($segment, $remoteUrl);
+            $sent += (int) ($result["sent"] ?? 0);
+            $failed += (int) ($result["failed"] ?? 0);
+            if (($result["error"] ?? null) !== null) {
+                $errors[] = (string) $result["error"];
+            }
+            $segment = [];
+        };
+        foreach ($events as $event) {
+            if (!$this->eventoEnviaArquivo($event)) {
+                $segment[] = $event;
+                continue;
+            }
+            $flush();
+            $result = $this->entregarEvento($event, $remoteUrl);
+            if (($result["status"] ?? "") === "ENVIADO") {
+                $sent++;
+            } else {
+                $failed++;
+                if (($result["error"] ?? null) !== null) {
+                    $errors[] = (string) $result["error"];
+                }
+            }
+        }
+        $flush();
+        return [
+            "processed" => $failed === 0,
+            "status" => $failed === 0 ? "ENVIADO" : "ERRO",
+            "id" => (int) ($events[0]["id"] ?? 0),
+            "sent" => $sent,
+            "failed" => $failed,
+            "error" => $errors === [] ? null : $errors[0],
+        ];
+    }
+
+    /** @param array<string,mixed> $event */
+    private function eventoEnviaArquivo(array $event): bool
+    {
+        $payload = json_decode((string) ($event["payload"] ?? ""), true);
+        return is_array($payload)
+            && in_array($payload["action"] ?? "", ["RELATORIO_AUDITORIA_PUBLICADO", "KEYENCE_IMAGEM_EVIDENCIA_RECEBIDA"], true);
     }
 
     /** @param array<string,mixed> $event */
@@ -670,10 +851,16 @@ final class ServicoSincronizacao
         if ($relativePath === "") {
             return;
         }
-        $removed = trace_remove_image_storage_file(
-            dirname(__DIR__, 3) . "/armazenamento",
-            $relativePath,
-        );
+        // No sync-worker o armazenamento é montado somente leitura: o unlink
+        // falha e, com o handler de avisos, vira ErrorException. Não propaga.
+        try {
+            $removed = trace_remove_image_storage_file(
+                dirname(__DIR__, 3) . "/armazenamento",
+                $relativePath,
+            );
+        } catch (\Throwable $exception) {
+            $removed = false;
+        }
         if ($removed === false) {
             error_log("Não foi possível remover o snapshot do PDF de romaneio já sincronizado.");
         }

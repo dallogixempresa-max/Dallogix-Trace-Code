@@ -6,7 +6,7 @@ require_once __DIR__ . "/temporizacao_leitor.php";
 /**
  * Regra que liga o resultado do leitor (código ou ERROR) à passagem do M2052.
  *
- * - "sequencial" (padrão): ligação pela ORDEM, sem tempo. O resultado vai na
+ * - "sequencial": ligação pela ORDEM, sem tempo. O resultado vai na
  *   hora para a passagem mais antiga do carregamento que ainda não tem
  *   resultado, pela hora em que o sensor viu cada saca. Não há distância,
  *   velocidade, tolerância nem janela: o leitor é disparado pelo sensor e
@@ -45,7 +45,11 @@ function trace_scanner_link_mode(): string
     if (in_array($raw, ["leitor", "contar_pelo_leitor", "pdv"], true)) {
         return "leitor";
     }
-    return $raw === "leitura_antes_do_pulso" ? "leitura_antes_do_pulso" : "sequencial";
+    if ($raw === "leitura_antes_do_pulso") {
+        return "leitura_antes_do_pulso";
+    }
+    // Sem valor (ou valor desconhecido) vale o padrão PDV; "sequencial" só quando pedido.
+    return $raw === "sequencial" ? "sequencial" : "leitor";
 }
 
 /**

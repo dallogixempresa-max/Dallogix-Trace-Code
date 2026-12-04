@@ -57,12 +57,10 @@ final class AutenticadorContaEmpresaLocal
         }
 
         $decoded = json_decode((string) $raw, true);
-        if (!is_array($decoded)) {
-            return $status >= 500
-                ? ["status" => "unavailable"]
-                : ["status" => "rejected", "http_status" => 502];
-        }
-        if ($status >= 500) {
+        // Resposta não JSON (página HTML de proxy), limite de requisições (429)
+        // ou erro do servidor não dizem nada sobre a conta: o PC mantém o login
+        // local em vez de recusar uma senha local correta.
+        if (!is_array($decoded) || $status === 429 || $status >= 500) {
             return ["status" => "unavailable"];
         }
         if ($status < 200 || $status >= 300 || ($decoded["authenticated"] ?? false) !== true) {
@@ -92,11 +90,19 @@ final class AutenticadorContaEmpresaLocal
             return ["status" => "rejected", "http_status" => 401];
         }
 
+        // auth_version do Central (opcional: Central antigo não a devolve).
+        $remoteAuthVersion = filter_var(
+            $decoded["auth_version"] ?? $remoteUser["auth_version"] ?? null,
+            FILTER_VALIDATE_INT,
+            ["options" => ["min_range" => 0]],
+        );
+
         return [
             "status" => "authenticated",
             "user" => $remoteUser,
             "company_id" => (int) $installation["company_id"],
             "remote_user_id" => (int) $remoteUserId,
+            "remote_auth_version" => $remoteAuthVersion === false ? null : (int) $remoteAuthVersion,
         ];
     }
 
@@ -116,6 +122,9 @@ final class AutenticadorContaEmpresaLocal
         $name = trim((string) ($remoteUser["name"] ?? ""));
         $role = strtoupper(trim((string) $remoteUser["role"]));
         $mustChangePassword = !empty($remoteUser["must_change_password"]) ? 1 : 0;
+        $remoteAuthVersion = isset($authentication["remote_auth_version"])
+            ? (int) $authentication["remote_auth_version"]
+            : null;
 
         if ($name === "" || mb_strlen($name) > 160 || $companyId < 1 || $remoteUserId < 1) {
             return null;
@@ -125,7 +134,7 @@ final class AutenticadorContaEmpresaLocal
         try {
             $byEmail = $connection->prepare(
                 "SELECT id, company_id, remote_user_id, name, email, password_hash, role, active,
-                        must_change_password, auth_version
+                        must_change_password, auth_version, remote_auth_version
                  FROM usuarios WHERE email = :email LIMIT 1 FOR UPDATE",
             );
             $byEmail->execute(["email" => $email]);
@@ -133,7 +142,7 @@ final class AutenticadorContaEmpresaLocal
 
             $byRemoteId = $connection->prepare(
                 "SELECT id, company_id, remote_user_id, name, email, password_hash, role, active,
-                        must_change_password, auth_version
+                        must_change_password, auth_version, remote_auth_version
                  FROM usuarios WHERE remote_user_id = :remote_user_id LIMIT 1 FOR UPDATE",
             );
             $byRemoteId->execute(["remote_user_id" => $remoteUserId]);
@@ -152,8 +161,10 @@ final class AutenticadorContaEmpresaLocal
             if (!$existing) {
                 $insert = $connection->prepare(
                     "INSERT IGNORE INTO usuarios
-                        (company_id, remote_user_id, name, email, password_hash, role, active, must_change_password)
-                     VALUES (:company_id, :remote_user_id, :name, :email, :password_hash, :role, 1, :must_change_password)",
+                        (company_id, remote_user_id, name, email, password_hash, role, active, must_change_password,
+                         remote_auth_version)
+                     VALUES (:company_id, :remote_user_id, :name, :email, :password_hash, :role, 1, :must_change_password,
+                         :remote_auth_version)",
                 );
                 $insert->execute([
                     "company_id" => $companyId,
@@ -163,6 +174,7 @@ final class AutenticadorContaEmpresaLocal
                     "password_hash" => password_hash($password, PASSWORD_DEFAULT),
                     "role" => $role,
                     "must_change_password" => $mustChangePassword,
+                    "remote_auth_version" => $remoteAuthVersion,
                 ]);
             } else {
                 $passwordMatches = password_verify($password, (string) $existing["password_hash"]);
@@ -179,6 +191,23 @@ final class AutenticadorContaEmpresaLocal
                     !(bool) $existing["active"] ||
                     (int) $existing["must_change_password"] !== $mustChangePassword ||
                     password_needs_rehash((string) $existing["password_hash"], PASSWORD_DEFAULT);
+
+                // O PC passa a conhecer a versão do Central que acabou de
+                // autenticar: o instantâneo seguinte não confunde o hash novo
+                // (sal diferente) com uma troca de senha e não derruba esta
+                // sessão; edições feitas aqui saem com a base certa. Nunca
+                // recua uma versão já antecipada por edição ainda na fila.
+                $knownVersion = $existing["remote_auth_version"] === null ? null : (int) $existing["remote_auth_version"];
+                if ($remoteAuthVersion !== null && ($knownVersion === null || $remoteAuthVersion > $knownVersion)) {
+                    $connection->prepare(
+                        "UPDATE usuarios SET remote_auth_version = :remote_auth_version
+                         WHERE id = :id AND company_id = :company_id",
+                    )->execute([
+                        "remote_auth_version" => $remoteAuthVersion,
+                        "id" => (int) $existing["id"],
+                        "company_id" => $companyId,
+                    ]);
+                }
 
                 if ($changed) {
                     $update = $connection->prepare(

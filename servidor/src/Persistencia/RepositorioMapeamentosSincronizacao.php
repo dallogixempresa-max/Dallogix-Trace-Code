@@ -41,6 +41,8 @@ final class RepositorioMapeamentosSincronizacao
             $updateManifest = null;
             $updateTruck = null;
             $updateLoading = null;
+            $findProductLink = null;
+            $updateProduct = null;
 
             foreach ($mappings as $mapping) {
                 if (!is_array($mapping)) {
@@ -100,6 +102,43 @@ final class RepositorioMapeamentosSincronizacao
                     (int) ($remote["carregamento_id"] ?? 0),
                     $companyId,
                 );
+
+                // [produtos] Vincula o produto local ao do Central. Se outro
+                // produto local já tem esse id, o instantâneo resolve: não
+                // derruba o lote por violar a chave única.
+                $localProductId = (int) ($local["product_id"] ?? 0);
+                $remoteProductId = (int) ($remote["product_id"] ?? 0);
+                if ($localProductId > 0 && $remoteProductId > 0) {
+                    $findProductLink ??= $this->connection->prepare(
+                        "SELECT id FROM produtos
+                         WHERE company_id = :company_id AND remote_product_id = :remote_id LIMIT 1",
+                    );
+                    $findProductLink->execute(["company_id" => $companyId, "remote_id" => $remoteProductId]);
+                    $linkedId = $findProductLink->fetchColumn();
+                    if ($linkedId === false) {
+                        $updateProduct = $this->atualizarIdentificador(
+                            $updateProduct,
+                            "UPDATE produtos SET remote_product_id = :remote_id
+                             WHERE id = :id AND company_id = :company_id",
+                            $localProductId,
+                            $remoteProductId,
+                            $companyId,
+                        );
+                    }
+                }
+
+                // Usuários: login criado/alterado no PC recebe o id central e a
+                // auth_version do Central (o login passa a consultar o Central).
+                if ((int) ($local["user_id"] ?? 0) > 0 && (int) ($remote["user_id"] ?? 0) > 0) {
+                    require_once __DIR__ . "/RepositorioUsuariosSincronizacao.php";
+                    $remoteAuthVersion = filter_var($remote["auth_version"] ?? null, FILTER_VALIDATE_INT);
+                    (new RepositorioUsuariosSincronizacao($this->connection))->aplicarMapeamento(
+                        $companyId,
+                        (int) $local["user_id"],
+                        (int) $remote["user_id"],
+                        $remoteAuthVersion === false || $remoteAuthVersion === null ? null : (int) $remoteAuthVersion,
+                    );
+                }
             }
             $this->connection->commit();
         } catch (\Throwable $exception) {

@@ -169,6 +169,22 @@ function limite_sinal_scanner_segundos(): int
     return max(1, min(300, $configurado === false ? 15 : (int) $configurado));
 }
 
+/**
+ * Janela de frescor usada só nas telas de monitoramento. No PC vale o limite
+ * local (CLP 3 s). No Central o status chega pelo heartbeat do sync_worker,
+ * cujo ciclo passa de 3 s; ali vale HEALTH_DEVICE_STALE_SECONDS (padrão 30 s)
+ * para a Dala não oscilar para "sem comunicação". Não é usada para liberar
+ * comandos da operação (ServicoDisponibilidadeClp continua com o limite local).
+ */
+function limite_sinal_monitoramento_segundos(int $limiteLocal): int
+{
+    if (trace_e_instalacao_local()) {
+        return $limiteLocal;
+    }
+    $janelaCentral = max(5, min(300, (int) (getenv("HEALTH_DEVICE_STALE_SECONDS") ?: 30)));
+    return max($limiteLocal, $janelaCentral);
+}
+
 /** Finaliza solicitações sem foto depois da janela reservada ao leitor Keyence. */
 function expirar_solicitacoes_imagem_keyence(PDO $pdo, ?int $equipmentId = null, array $loadingIds = []): int
 {
@@ -210,13 +226,63 @@ function expirar_solicitacoes_imagem_keyence(PDO $pdo, ?int $equipmentId = null,
         return 0;
     }
 
+    // ===== Frente operacional (início) =====
+    // No PC, cada foto que vence o prazo vira um evento para o Central marcar a
+    // mesma falha (imagens_com_falha); sem isso a solicitação ficava PENDENTE lá.
+    $expiringRequests = [];
+    if (trace_e_instalacao_local() && function_exists("record_operational_event")) {
+        $candidates = $pdo->prepare(
+            "SELECT id, sensor_event_id, carregamento_id, equipment_id, reason,
+                    (SELECT c.company_id FROM carregamentos c
+                     WHERE c.id = solicitacoes_imagens_evidencia.carregamento_id) AS company_id
+             FROM solicitacoes_imagens_evidencia
+             WHERE " . implode(" AND ", $conditions) . " ORDER BY id",
+        );
+        $candidates->execute($parameters);
+        $expiringRequests = $candidates->fetchAll(PDO::FETCH_ASSOC);
+    }
+    // ===== Frente operacional (fim) =====
+
     $statement = $pdo->prepare(
         "UPDATE solicitacoes_imagens_evidencia
          SET status = 'ERRO', error_message = 'Imagem do Keyence não recebida no prazo configurado.', updated_at = NOW(3)
          WHERE " . implode(" AND ", $conditions),
     );
     $statement->execute($parameters);
-    return $statement->rowCount();
+    $expired = $statement->rowCount();
+
+    // ===== Frente operacional (início) =====
+    if ($expiringRequests !== []) {
+        $currentStatus = $pdo->prepare("SELECT status FROM solicitacoes_imagens_evidencia WHERE id = :id");
+        foreach ($expiringRequests as $request) {
+            try {
+                $currentStatus->execute(["id" => (int) $request["id"]]);
+                // Capturada entre a consulta e o UPDATE: o evento da foto já sobe.
+                if ($currentStatus->fetchColumn() !== "ERRO") {
+                    continue;
+                }
+                record_operational_event(
+                    $pdo,
+                    ["id" => null, "company_id" => (int) $request["company_id"]],
+                    "IMAGEM_EVIDENCIA_EXPIRADA",
+                    "evidence_request",
+                    (int) $request["id"],
+                    [
+                        "sensor_event_id" => (int) $request["sensor_event_id"],
+                        "carregamento_id" => (int) $request["carregamento_id"],
+                        "equipment_id" => $request["equipment_id"] === null ? null : (int) $request["equipment_id"],
+                        "reason" => (string) $request["reason"],
+                        "status" => "ERRO",
+                    ],
+                );
+            } catch (Throwable $exception) {
+                // O prazo da foto não depende do envio ao Central.
+                error_log("Dallogix Trace: falha ao enfileirar foto expirada: " . $exception->getMessage());
+            }
+        }
+    }
+    // ===== Frente operacional (fim) =====
+    return $expired;
 }
 
 /**

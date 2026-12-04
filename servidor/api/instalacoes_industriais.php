@@ -3,6 +3,10 @@
 declare(strict_types=1);
 
 require_once __DIR__ . "/../configuracao/bootstrap.php";
+require_once __DIR__ . "/../src/Aplicacao/PoliticaGestaoPcIndustrial.php";
+require_once __DIR__ . "/../src/Persistencia/RepositorioConfirmacaoFilaCentral.php";
+
+use App\Aplicacao\PoliticaGestaoPcIndustrial;
 
 $actor = require_session_user();
 $isMaster = ($actor["role"] ?? "") === "ADMIN_DALLOGIX";
@@ -36,7 +40,9 @@ if ($method === "GET") {
     }
     $rawCompanyId = $_GET["company_id"] ?? null;
     $companyId = $resolveCompanyId($rawCompanyId, $isMaster, $actor);
-    $includeArchived = $isMaster && (($_GET["include_archived"] ?? "") === "1");
+    // O administrador da empresa também precisa ver os PCs arquivados dela.
+    $includeArchived = ($isMaster || ($actor["role"] ?? "") === "ADMIN_EMPRESA")
+        && (($_GET["include_archived"] ?? "") === "1");
     $pagination = parametros_paginacao_lista($_GET);
     $equipmentPagination = parametros_paginacao_lista([
         "limit" => $_GET["equipment_limit"] ?? 100,
@@ -58,7 +64,9 @@ if ($method === "GET") {
                 CASE WHEN p.activation_code_used_at IS NULL AND p.activation_code_expires_at > NOW()
                        AND p.access_blocked_at IS NULL AND p.archived_at IS NULL
                      THEN p.activation_code ELSE NULL END AS activation_code,
-                p.details AS pc_details, e.name AS equipment_name, e.equipment_code
+                p.details AS pc_details, e.name AS equipment_name, e.equipment_code,
+                CASE WHEN p.equipment_id IS NULL AND p.sync_token_hash IS NOT NULL
+                     THEN p.last_equipment_code ELSE NULL END AS local_equipment_code
          FROM instalacoes_industriais p
          LEFT JOIN equipamentos e ON e.id = p.equipment_id AND e.company_id = p.company_id
          WHERE p.company_id = :company_id AND p.id > :cursor" . ($includeArchived ? "" : " AND p.archived_at IS NULL") . "
@@ -140,12 +148,21 @@ if ($method === "GET") {
 if ($method !== "POST") {
     json_response(["error" => "Método não permitido."], 405);
 }
-if (!$isMaster) {
-    json_response(["error" => "Somente o perfil Master pode gerenciar acessos de PCs industriais."], 403);
-}
 require_csrf();
 $payload = request_json();
 $action = strtolower(trim((string) ($payload["action"] ?? "")));
+// Criar PC, código de ativação, revogação, arquivamento e exclusão são da
+// Master; renomear, vincular/desvincular Dala e bloquear acesso também são do
+// administrador da empresa, sempre limitado aos PCs da própria empresa.
+if (!PoliticaGestaoPcIndustrial::podeExecutar((string) ($actor["role"] ?? ""), $action)) {
+    json_response(["error" => "Somente o perfil Master pode executar esta ação em PCs industriais."], 403);
+}
+$actorCompanyId = $isMaster ? null : (int) ($actor["company_id"] ?? 0);
+$requireInstallationCompany = static function (mixed $installationCompanyId) use ($isMaster, $actorCompanyId): void {
+    if (!PoliticaGestaoPcIndustrial::empresaPermitida($isMaster, $actorCompanyId, (int) $installationCompanyId)) {
+        throw new RuntimeException("PC industrial não encontrado.");
+    }
+};
 $respondActionFailure = static function (
     Throwable $exception,
     string $logOrigin,
@@ -233,26 +250,37 @@ if ($action === "assign_equipment") {
     $pdo->beginTransaction();
     try {
         $installation = $pdo->prepare(
-            "SELECT company_id, equipment_id, sync_token_hash, access_blocked_at, archived_at FROM instalacoes_industriais
-             WHERE id = :id LIMIT 1 FOR UPDATE"
+            "SELECT company_id, equipment_id, sync_token_hash, access_blocked_at, archived_at, last_equipment_code
+             FROM instalacoes_industriais WHERE id = :id LIMIT 1 FOR UPDATE"
         );
         $installation->execute(["id" => $installationId]);
         $row = $installation->fetch();
         if (!$row) {
             throw new RuntimeException("PC industrial não encontrado.");
         }
+        $requireInstallationCompany($row["company_id"]);
         if ($row["archived_at"] !== null || $row["access_blocked_at"] !== null) {
             throw new RuntimeException("Restaure e libere o acesso do PC industrial antes de vinculá-lo.");
         }
         if ($row["sync_token_hash"] !== null && $row["equipment_id"] !== null) {
-            throw new RuntimeException("Este PC já foi ativado e vinculado. Não é possível trocar a Dala.");
+            throw new RuntimeException("Este PC já foi ativado e está vinculado a uma Dala. Desvincule a Dala atual antes de escolher outra.");
         }
         $equipment = $pdo->prepare(
-            "SELECT id FROM equipamentos WHERE id = :id AND company_id = :company_id LIMIT 1 FOR UPDATE"
+            "SELECT equipment_code FROM equipamentos WHERE id = :id AND company_id = :company_id LIMIT 1 FOR UPDATE"
         );
         $equipment->execute(["id" => $equipmentId, "company_id" => $row["company_id"]]);
-        if (!$equipment->fetchColumn()) {
+        $equipmentCode = $equipment->fetchColumn();
+        if ($equipmentCode === false) {
             throw new RuntimeException("A Dala selecionada não pertence a esta empresa.");
+        }
+        // PC ativado com Dala local só volta para a Dala de mesmo identificador.
+        $refusal = PoliticaGestaoPcIndustrial::motivoRecusaVinculoDala(
+            $row["sync_token_hash"] !== null,
+            $row["last_equipment_code"] === null ? null : (string) $row["last_equipment_code"],
+            (string) $equipmentCode,
+        );
+        if ($refusal !== null) {
+            throw new RuntimeException($refusal);
         }
         $assigned = $pdo->prepare(
             "SELECT id FROM instalacoes_industriais WHERE equipment_id = :equipment_id AND id <> :id LIMIT 1"
@@ -262,7 +290,8 @@ if ($action === "assign_equipment") {
             throw new RuntimeException("Esta Dala já está vinculada a outro PC industrial.");
         }
         $update = $pdo->prepare(
-            "UPDATE instalacoes_industriais SET equipment_id = :equipment_id, auto_link_first_dala = 0
+            "UPDATE instalacoes_industriais SET equipment_id = :equipment_id, auto_link_first_dala = 0,
+                 last_equipment_code = NULL
              WHERE id = :id AND company_id = :company_id"
         );
         $update->execute([
@@ -287,6 +316,75 @@ if ($action === "assign_equipment") {
     }
 }
 
+if ($action === "unassign_equipment") {
+    // Libera a Dala de um PC (troca de PC após manutenção, PC substituído).
+    // O PC volta a poder vincular a primeira Dala que cadastrar e pode ser
+    // vinculado de novo pelo administrador a qualquer momento.
+    $installationId = filter_var($payload["installation_id"] ?? null, FILTER_VALIDATE_INT);
+    if (!$installationId || (int) $installationId < 1) {
+        json_response(["error" => "PC industrial não informado."], 422);
+    }
+    $installationId = (int) $installationId;
+    $pdo->beginTransaction();
+    try {
+        $statement = $pdo->prepare(
+            "SELECT p.company_id, p.equipment_id, p.name, p.sync_token_hash, e.equipment_code
+             FROM instalacoes_industriais p
+             LEFT JOIN equipamentos e ON e.id = p.equipment_id AND e.company_id = p.company_id
+             WHERE p.id = :id LIMIT 1 FOR UPDATE"
+        );
+        $statement->execute(["id" => $installationId]);
+        $row = $statement->fetch();
+        if (!$row) {
+            throw new RuntimeException("PC industrial não encontrado.");
+        }
+        $requireInstallationCompany($row["company_id"]);
+        if ($row["equipment_id"] === null) {
+            $pdo->commit();
+            json_response(["data" => ["id" => $installationId, "equipment_id" => null]]);
+        }
+        $activeLoading = $pdo->prepare(
+            "SELECT 1 FROM carregamentos
+             WHERE company_id = :company_id AND equipment_id = :equipment_id
+               AND state IN ('CARREGANDO', 'PAUSADO', 'FINALIZANDO', 'EMERGENCIA')
+             LIMIT 1"
+        );
+        $activeLoading->execute([
+            "company_id" => (int) $row["company_id"],
+            "equipment_id" => (int) $row["equipment_id"],
+        ]);
+        if ($activeLoading->fetchColumn() !== false) {
+            throw new RuntimeException("Não é possível desvincular o PC enquanto a Dala estiver operando um carregamento.");
+        }
+        // O PC ativado continua com a Dala na base local: guarde o identificador
+        // para que o próximo vínculo não o ligue a uma Dala de outro código.
+        $pdo->prepare(
+            "UPDATE instalacoes_industriais SET equipment_id = NULL, auto_link_first_dala = 1,
+                 last_equipment_code = :last_equipment_code
+             WHERE id = :id AND company_id = :company_id"
+        )->execute([
+            "id" => $installationId,
+            "company_id" => (int) $row["company_id"],
+            "last_equipment_code" => $row["sync_token_hash"] !== null && $row["equipment_code"] !== null
+                ? (string) $row["equipment_code"]
+                : null,
+        ]);
+        registrar_evento_operacional($pdo, $actor, "PC_INDUSTRIAL_DALA_DESVINCULADA", "instalacao_industrial", $installationId, [
+            "company_id" => (int) $row["company_id"],
+            "previous_equipment_id" => (int) $row["equipment_id"],
+            "name" => (string) $row["name"],
+        ]);
+        $pdo->commit();
+        json_response(["data" => ["id" => $installationId, "equipment_id" => null]]);
+    } catch (Throwable $exception) {
+        $respondActionFailure(
+            $exception,
+            "pc_industrial_desvinculo_dala",
+            "Não foi possível desvincular a Dala do PC industrial. Consulte os logs do sistema.",
+        );
+    }
+}
+
 if ($action === "block_access" || $action === "unblock_access") {
     $installationId = filter_var($payload["installation_id"] ?? null, FILTER_VALIDATE_INT);
     if (!$installationId || (int) $installationId < 1) {
@@ -305,6 +403,7 @@ if ($action === "block_access" || $action === "unblock_access") {
         if (!$row) {
             throw new RuntimeException("PC industrial não encontrado.");
         }
+        $requireInstallationCompany($row["company_id"]);
         if ($row["archived_at"] !== null) {
             throw new RuntimeException("Restaure o PC industrial antes de alterar o acesso.");
         }
@@ -335,6 +434,8 @@ if ($action === "block_access" || $action === "unblock_access") {
                 "name" => (string) $row["name"],
             ],
         );
+        // [filas-logs] PC bloqueado deixa de segurar a fila dos outros PCs.
+        (new App\Persistencia\RepositorioConfirmacaoFilaCentral($pdo))->marcarEntregues((int) $row["company_id"]);
         $pdo->commit();
         json_response(["data" => ["id" => $installationId, "blocked" => $blocked]]);
     } catch (Throwable $exception) {
@@ -404,6 +505,8 @@ if ($action === "archive" || $action === "restore_archive") {
                 "name" => (string) $row["name"],
             ],
         );
+        // [filas-logs] PC arquivado deixa de segurar a fila dos outros PCs.
+        (new App\Persistencia\RepositorioConfirmacaoFilaCentral($pdo))->marcarEntregues((int) $row["company_id"]);
         $pdo->commit();
         json_response(["data" => ["id" => $installationId, "archived" => $archive]]);
     } catch (Throwable $exception) {
@@ -525,24 +628,8 @@ if ($action === "revoke_access") {
             "equipment_id" => $row["equipment_id"] === null ? null : (int) $row["equipment_id"],
             ],
         );
-        $markDelivered = $pdo->prepare(
-            "UPDATE fila_sincronizacao q
-             JOIN (
-               SELECT company_id, MIN(last_delivered_queue_id) AS acknowledged_through
-               FROM instalacoes_industriais
-               WHERE company_id = :installation_company_id
-                 AND sync_token_hash IS NOT NULL AND equipment_id IS NOT NULL
-               GROUP BY company_id
-             ) acknowledged ON acknowledged.company_id = q.company_id
-               AND q.id <= acknowledged.acknowledged_through
-             SET q.status = 'ENVIADO', q.last_error = NULL, q.processing_started_at = NULL
-             WHERE q.company_id = :queue_company_id
-               AND q.status IN ('PENDENTE', 'ERRO')",
-        );
-        $markDelivered->execute([
-            "installation_company_id" => (int) $row["company_id"],
-            "queue_company_id" => (int) $row["company_id"],
-        ]);
+        // [filas-logs] Mesma regra da confirmação por PC (bloqueado/arquivado/parado não segura).
+        (new App\Persistencia\RepositorioConfirmacaoFilaCentral($pdo))->marcarEntregues((int) $row["company_id"]);
         $pdo->commit();
         json_response(["data" => [
             "id" => $installationId,
@@ -647,8 +734,16 @@ if ($action === "rename") {
     if (!$installationId || $name === "" || mb_strlen($name) > 160) {
         json_response(["error" => "Informe o PC industrial e um nome de até 160 caracteres."], 422);
     }
-    $update = $pdo->prepare("UPDATE instalacoes_industriais SET name = :name WHERE id = :id");
-    $update->execute(["name" => $name, "id" => (int) $installationId]);
+    $update = $pdo->prepare(
+        "UPDATE instalacoes_industriais SET name = :name
+         WHERE id = :id AND (:any_company = 1 OR company_id = :company_id)"
+    );
+    $update->execute([
+        "name" => $name,
+        "id" => (int) $installationId,
+        "any_company" => $isMaster ? 1 : 0,
+        "company_id" => (int) ($actorCompanyId ?? 0),
+    ]);
     if ($update->rowCount() !== 1) {
         json_response(["error" => "PC industrial não encontrado ou nome sem alterações."], 404);
     }

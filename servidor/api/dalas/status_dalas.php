@@ -12,7 +12,7 @@ if ($usuario["company_id"] === null) {
     responder_json(["error" => "Usuário sem empresa vinculada."], 403);
 }
 
-$limiteSemSinal = limite_sinal_clp_segundos();
+$limiteSemSinal = limite_sinal_monitoramento_segundos(limite_sinal_clp_segundos());
 session_write_close();
 $maquinas = (new ServicoMonitoramento(obter_conexao_banco()))->obterMaquinas(
     (int) $usuario["company_id"],

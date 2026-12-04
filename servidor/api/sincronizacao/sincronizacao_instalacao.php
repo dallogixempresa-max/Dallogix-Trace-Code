@@ -6,33 +6,31 @@ define("TRACE_SKIP_SESSION", true);
 
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
 require_once __DIR__ . "/../../src/Aplicacao/DetalhesHeartbeatInstalacao.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioConfiguracaoAcoesDala.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioUsuariosSincronizacao.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioConfirmacaoFilaCentral.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioLogsErrosPcIndustrial.php";
+require_once __DIR__ . "/../../src/Aplicacao/ResumoFilaSincronizacaoPc.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioConfiguracoesEmpresaSincronizadas.php";
+require_once __DIR__ . "/../../src/Aplicacao/PainelTecnicoCentral.php";
 
 if (trace_e_instalacao_local()) {
     responder_json(["error" => "Endpoint disponível somente no servidor central."], 403);
 }
 
 exigir_metodo_http(["GET", "POST"]);
-$company = exigir_instalacao_remota();
+// Dalas/PCs: o heartbeat (POST) também é aceito de PC ativado ainda sem
+// Dala, para que o Central mostre que ele está ligado. O snapshot (GET)
+// continua exigindo a Dala vinculada.
+$company = exigir_instalacao_remota(($_SERVER["REQUEST_METHOD"] ?? "GET") === "POST");
 $pdo = obter_conexao_banco();
 $companyId = (int) $company["id"];
 $installationId = (int) $company["installation_id"];
-$equipmentId = (int) $company["equipment_id"];
-$snapshotQueueCursor = static function (PDO $connection, int $companyId): int {
-    $statement = $connection->prepare(
-        "SELECT COALESCE(MAX(q.id), 0)
-         FROM fila_sincronizacao q
-         WHERE q.company_id = :company_id
-           AND q.status IN ('PENDENTE', 'ERRO')
-           AND NOT EXISTS (
-             SELECT 1 FROM fila_sincronizacao processing
-             WHERE processing.company_id = q.company_id
-               AND processing.status = 'PROCESSANDO'
-               AND processing.id <= q.id
-           )",
-    );
-    $statement->execute(["company_id" => $companyId]);
-    return (int) $statement->fetchColumn();
-};
+$equipmentId = (int) ($company["equipment_id"] ?? 0);
+// [filas-logs] Confirmação da fila Central→PC por PC (ver RepositorioConfirmacaoFilaCentral).
+$queueConfirmation = new App\Persistencia\RepositorioConfirmacaoFilaCentral($pdo);
+$snapshotQueueCursor = static fn (PDO $connection, int $companyId): int => $queueConfirmation->cursor($companyId);
+// [/filas-logs]
 
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
     $payload = ler_json_da_requisicao();
@@ -62,19 +60,40 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     ];
                 }
             }
-            $pcUpsert = $pdo->prepare(
-                "UPDATE instalacoes_industriais
-                 SET status = :status, last_seen_at = NOW(3), details = :details
-                 WHERE id = :installation_id AND company_id = :company_id
-                   AND equipment_id = :equipment_id AND sync_token_hash IS NOT NULL",
+            // Versão do PC e causa do heartbeat ERRO (campos opcionais de PCs
+            // novos; PC antigo não envia). A fila do PC fica no bloco abaixo.
+            $pcDetails = App\Aplicacao\PainelTecnicoCentral::complementarDetalhesPc($pcDetails, $industrialPc);
+            // relatorios-config: resumo da fila PC→Central (PC antigo não envia).
+            $pcSyncQueue = App\Aplicacao\ResumoFilaSincronizacaoPc::normalizar($industrialPc["sync_queue"] ?? null);
+            if ($pcSyncQueue !== null) {
+                $pcDetails["sync_queue"] = $pcSyncQueue;
+            }
+            // [filas-logs] Resumo da fila do próprio PC (pendentes, erros, fila
+            // morta, último erro). Opcional: PC antigo não envia.
+            $localQueue = App\Persistencia\RepositorioLogsErrosPcIndustrial::normalizarResumoFila(
+                $industrialPc["sync"] ?? null,
             );
-            $pcUpsert->execute([
+            if ($localQueue !== null) {
+                $pcDetails["local_queue"] = $localQueue;
+            }
+            // [/filas-logs]
+            $pcParameters = [
                 "status" => $pcStatus,
                 "details" => json_encode($pcDetails, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
                 "installation_id" => $installationId,
                 "company_id" => $companyId,
-                "equipment_id" => $equipmentId,
-            ]);
+            ];
+            if ($equipmentId > 0) {
+                $pcParameters["equipment_id"] = $equipmentId;
+            }
+            $pcUpsert = $pdo->prepare(
+                "UPDATE instalacoes_industriais
+                 SET status = :status, last_seen_at = NOW(3), details = :details
+                 WHERE id = :installation_id AND company_id = :company_id
+                   AND " . ($equipmentId > 0 ? "equipment_id = :equipment_id" : "equipment_id IS NULL") . "
+                   AND sync_token_hash IS NOT NULL",
+            );
+            $pcUpsert->execute($pcParameters);
             $industrialPcReceived = $pcUpsert->rowCount() === 1;
 
             // Compatibilidade com instalações que ainda expõem o contrato
@@ -130,13 +149,26 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             continue;
         }
         $remoteEquipmentId = filter_var($heartbeat["remote_equipment_id"] ?? null, FILTER_VALIDATE_INT);
+        // Frescor informado pelo PC: idade do último sinal do dispositivo no
+        // relógio do próprio PC. Fica só nos detalhes (informativo); o PC já
+        // rebaixa ONLINE vencido para OFFLINE. last_seen_at continua NOW(3)
+        // para não mudar a disponibilidade usada pelos comandos da operação.
+        $ageMs = filter_var(
+            $heartbeat["age_ms"] ?? null,
+            FILTER_VALIDATE_INT,
+            ["options" => ["min_range" => 0]],
+        );
         $equipmentCode = trim((string) ($heartbeat["equipment_code"] ?? ""));
+        $normalizedDetails = App\Aplicacao\DetalhesHeartbeatInstalacao::normalizar(
+            $deviceType,
+            $status,
+            $heartbeat["details"] ?? null,
+        );
+        if ($ageMs !== false && $ageMs !== null) {
+            $normalizedDetails["device_age_ms"] = min((int) $ageMs, 2_592_000_000);
+        }
         $details = json_encode(
-            App\Aplicacao\DetalhesHeartbeatInstalacao::normalizar(
-                $deviceType,
-                $status,
-                $heartbeat["details"] ?? null,
-            ),
+            $normalizedDetails,
             JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR,
         );
         $upsert->execute([
@@ -158,45 +190,43 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     $deliveredQueueId = filter_var($payload["delivered_queue_id"] ?? null, FILTER_VALIDATE_INT);
     $deliveredEvents = 0;
     if ($deliveredQueueId !== false && $deliveredQueueId !== null && (int) $deliveredQueueId > 0) {
-        $acknowledgedThrough = min((int) $deliveredQueueId, $snapshotQueueCursor($pdo, $companyId));
-        if ($acknowledgedThrough > 0) {
-            $acknowledgeInstallation = $pdo->prepare(
-                "UPDATE instalacoes_industriais
-                 SET last_delivered_queue_id = GREATEST(last_delivered_queue_id, :queue_id)
-                 WHERE id = :installation_id AND company_id = :company_id
-                   AND equipment_id = :equipment_id AND sync_token_hash IS NOT NULL",
+        // [filas-logs] Confirmação por PC: bloqueado, arquivado ou parado não segura a fila.
+        $deliveredEvents = $queueConfirmation->confirmar($companyId, $installationId, $equipmentId, (int) $deliveredQueueId);
+    }
+    // [filas-logs] Logs de erro do PC (opcional: PC antigo não envia o campo).
+    $errorLogsResult = null;
+    if (is_array($payload["error_logs"] ?? null)) {
+        try {
+            $errorLogsResult = (new App\Persistencia\RepositorioLogsErrosPcIndustrial($pdo))->receber(
+                [
+                    "company_id" => $companyId,
+                    "installation_id" => $installationId,
+                    "installation_name" => (string) ($company["installation_name"] ?? ""),
+                    "equipment_id" => $equipmentId,
+                ],
+                (int) (filter_var($payload["error_logs_after"] ?? 0, FILTER_VALIDATE_INT) ?: 0),
+                $payload["error_logs"],
+                ($payload["error_logs_reset"] ?? false) === true,
             );
-            $acknowledgeInstallation->execute([
-                "queue_id" => $acknowledgedThrough,
-                "installation_id" => $installationId,
+        } catch (Throwable $exception) {
+            // Falha ao guardar logs não pode derrubar o heartbeat nem a confirmação da fila.
+            registrar_log_erro($exception, "sincronizacao.logs_pc", [
                 "company_id" => $companyId,
-                "equipment_id" => $equipmentId,
+                "contexto" => [
+                    "installation_id" => $installationId,
+                    "installation_name" => (string) ($company["installation_name"] ?? ""),
+                    "equipment_id" => $equipmentId,
+                ],
             ]);
-            $markDelivered = $pdo->prepare(
-                "UPDATE fila_sincronizacao q
-                 JOIN (
-                   SELECT company_id, MIN(last_delivered_queue_id) AS acknowledged_through
-                   FROM instalacoes_industriais
-                   WHERE company_id = :installation_company_id
-                     AND sync_token_hash IS NOT NULL AND equipment_id IS NOT NULL
-                   GROUP BY company_id
-                 ) acknowledged ON acknowledged.company_id = q.company_id
-                   AND q.id <= acknowledged.acknowledged_through
-                 SET q.status = 'ENVIADO', q.last_error = NULL, q.processing_started_at = NULL
-                 WHERE q.company_id = :queue_company_id
-                   AND q.status IN ('PENDENTE', 'ERRO')",
-            );
-            $markDelivered->execute([
-                "installation_company_id" => $companyId,
-                "queue_company_id" => $companyId,
-            ]);
-            $deliveredEvents = $markDelivered->rowCount();
         }
     }
+    // [/filas-logs]
     responder_json(["data" => [
         "received" => $received,
         "industrial_pc_received" => $industrialPcReceived,
         "delivered_events" => $deliveredEvents,
+        "error_logs_received" => $errorLogsResult["accepted"] ?? 0,
+        "error_logs_dropped" => $errorLogsResult["dropped"] ?? 0,
     ]]);
 }
 
@@ -264,6 +294,23 @@ $availableManifestsStatement = $pdo->prepare(
      WHERE r.company_id = :company_id
        AND (
          r.assigned_installation_id = :installation_id
+         -- [romaneios] Criado neste PC, sem destino trocado e editado pelo admin
+         -- no central: a edição volta para o PC de origem. Sem edição no central
+         -- o PC já tem o romaneio; devolvê-lo a cada instantâneo deixava um PC
+         -- antigo regredir para AGUARDANDO um romaneio já preparado nele enquanto
+         -- o CARREGAMENTO_PREPARADO ainda estava na fila.
+         OR (
+           r.assigned_installation_id IS NULL
+           AND r.remote_installation_id = :origin_installation_id
+           AND EXISTS (
+             SELECT 1 FROM logs_auditoria central_edit
+             WHERE central_edit.company_id = r.company_id
+               AND central_edit.entity_type = 'romaneio'
+               AND central_edit.entity_id = r.id
+               AND central_edit.action = 'ROMANEIO_ATUALIZADO'
+               AND JSON_UNQUOTE(JSON_EXTRACT(central_edit.metadata, '$.edited_in')) = 'CENTRAL'
+           )
+         )
          OR (
            r.assigned_installation_id IS NULL
            AND r.remote_installation_id IS NULL
@@ -286,8 +333,52 @@ $availableManifestsStatement = $pdo->prepare(
 $availableManifestsStatement->execute([
     "company_id" => $companyId,
     "installation_id" => $installationId,
+    "origin_installation_id" => $installationId,
     "other_installation_id" => $installationId,
 ]);
+// [romaneios] Romaneios ainda não carregados que o admin destinou a outro PC
+// (reatribuição ou preparação em Dala de outro PC). Sem este aviso a cópia que
+// ficou aqui continuava AGUARDANDO e o mesmo caminhão podia ser carregado em
+// duas Dalas. Romaneios sem destino (NULL) não entram: com um único PC eles são
+// deste PC e com vários continuam como estavam. PC antigo ignora a lista.
+// Romaneio já FINALIZADO no outro PC (na mesma janela de romaneios_finalizados)
+// também entra: o PC que estava offline durante a reatribuição não fica com a
+// cópia AGUARDANDO para sempre.
+$reassignedManifestsStatement = $pdo->prepare(
+    "SELECT r.id, r.number
+     FROM romaneios r
+     WHERE r.company_id = :company_id
+       AND (
+         r.status IN ('IMPORTADO', 'AGUARDANDO', 'EM_ANDAMENTO')
+         OR (r.status = 'FINALIZADO' AND r.updated_at >= DATE_SUB(NOW(), INTERVAL 7 DAY))
+       )
+       AND (
+         (r.assigned_installation_id IS NOT NULL AND r.assigned_installation_id <> :installation_id)
+         OR (r.assigned_installation_id IS NULL AND r.remote_installation_id IS NOT NULL
+             AND r.remote_installation_id <> :origin_installation_id
+             AND EXISTS (
+               SELECT 1 FROM instalacoes_industriais origin_installation
+               WHERE origin_installation.id = r.remote_installation_id
+                 AND origin_installation.company_id = r.company_id
+                 AND origin_installation.archived_at IS NULL
+             ))
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM carregamentos c
+         WHERE c.company_id = r.company_id AND c.romaneio_id = r.id AND c.equipment_id = :equipment_id
+       )
+     ORDER BY r.id",
+);
+$reassignedManifestsStatement->execute([
+    "company_id" => $companyId,
+    "installation_id" => $installationId,
+    "origin_installation_id" => $installationId,
+    "equipment_id" => $equipmentId,
+]);
+$reassignedManifests = array_map(
+    static fn (array $row): array => ["id" => (int) $row["id"], "number" => (string) $row["number"]],
+    $reassignedManifestsStatement->fetchAll(),
+);
 $manifestsById = [];
 $availableManifestTruckIds = [];
 foreach ($availableManifestsStatement->fetchAll() as $row) {
@@ -405,6 +496,35 @@ foreach ($productStatement->fetchAll() as $productRow) {
         $productsById[$productId]["barcodes"][] = $barcode;
     }
 }
+// [produtos] Produto em romaneio ativo de qualquer Dala: o PC recusa a
+// exclusão como o Central, mesmo sem ter o romaneio da outra Dala.
+// Campo opcional: o PC antigo o ignora.
+// Só os romaneios não encerrados e os com carregamento ativo (UNION), sem
+// varrer o histórico inteiro de romaneios a cada pull de cada PC.
+$activeManifestProductsStatement = $pdo->prepare(
+    "SELECT ri.product_id
+     FROM romaneios r
+     JOIN romaneio_itens ri ON ri.romaneio_id = r.id AND ri.company_id = r.company_id
+     WHERE r.company_id = :company_id_romaneio AND r.status NOT IN ('FINALIZADO', 'CANCELADO')
+     UNION
+     SELECT ri.product_id
+     FROM carregamentos c
+     JOIN romaneio_itens ri ON ri.romaneio_id = c.romaneio_id AND ri.company_id = c.company_id
+     WHERE c.company_id = :company_id_carregamento
+       AND c.state IN ('PREPARANDO', 'CARREGANDO', 'PAUSADO', 'FINALIZANDO', 'EMERGENCIA')",
+);
+$activeManifestProductsStatement->execute([
+    "company_id_romaneio" => $companyId,
+    "company_id_carregamento" => $companyId,
+]);
+foreach ($productsById as $productId => $product) {
+    $productsById[$productId]["em_romaneio_ativo"] = false;
+}
+foreach ($activeManifestProductsStatement->fetchAll(PDO::FETCH_COLUMN) as $activeProductId) {
+    if (isset($productsById[(int) $activeProductId])) {
+        $productsById[(int) $activeProductId]["em_romaneio_ativo"] = true;
+    }
+}
 $produtos = array_values($productsById);
 
 $commandStatement = $pdo->prepare(
@@ -419,6 +539,16 @@ $commandStatement = $pdo->prepare(
      ORDER BY r.id",
 );
 $commandStatement->execute(["company_id" => $companyId, "equipment_id" => $equipmentId]);
+
+// Dalas/PCs: ações e gatilhos da Dala vinculada, com a revisão do Central.
+// Campo novo e opcional: PC antigo ignora, PC novo tolera Central sem ele.
+$dalaActions = (new App\Persistencia\RepositorioConfiguracaoAcoesDala($pdo))
+    ->paraInstantaneo($companyId, $equipmentId);
+
+// [filas-logs] Até qual log de erro deste PC o Central já guardou. Campo
+// opcional: sem ele (Central antigo) o PC não envia logs.
+$errorLogCursor = (new App\Persistencia\RepositorioLogsErrosPcIndustrial($pdo))->cursor($companyId, $installationId);
+// [/filas-logs]
 
 responder_json([
     "data" => [
@@ -439,9 +569,21 @@ responder_json([
         "romaneios_disponiveis" => $availableManifests,
         "romaneios_cancelados" => $cancelledManifests,
         "romaneios_finalizados" => $finishedManifests,
+        "romaneios_reatribuidos" => $reassignedManifests,
         "carregamentos_ativos" => $carregamentos,
         "comandos" => $commandStatement->fetchAll(),
+        "acoes_dala" => $dalaActions,
+        // Usuários: logins da empresa (criação, desativação, perfil, senha e
+        // auth_version) chegam a todas as Dalas sem esperar novo login.
+        "usuarios" => (new App\Persistencia\RepositorioUsuariosSincronizacao($pdo))->listarParaInstantaneo($companyId),
+        // relatorios-config: o Central é a fonte das configurações da empresa.
+        "configuracoes_empresa" => (new App\Persistencia\RepositorioConfiguracoesEmpresaSincronizadas($pdo))
+            ->paraInstantaneo($companyId),
+        // Frente operacional: anuncia que este Central grava ocorrências e
+        // retornos do PC. Só então o PC reenvia o histórico já entregue.
+        "capacidades" => ["ocorrencias_retornos"],
         "sync_cursor" => $syncCursorValue,
+        ...($errorLogCursor === null ? [] : ["error_log_cursor" => $errorLogCursor]),
         "sent_at" => date("c"),
     ],
 ]);

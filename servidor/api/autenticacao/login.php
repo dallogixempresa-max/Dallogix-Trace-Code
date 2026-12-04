@@ -5,8 +5,10 @@ declare(strict_types=1);
 define("TRACE_START_SESSION", true);
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
 require_once __DIR__ . "/../../src/Aplicacao/AutenticadorContaEmpresaLocal.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioUsuariosSincronizacao.php";
 
 use App\Aplicacao\AutenticadorContaEmpresaLocal;
+use App\Persistencia\RepositorioUsuariosSincronizacao;
 
 exigir_metodo_http(["POST"]);
 
@@ -61,7 +63,12 @@ $hashComparacao = is_array($usuario)
 $senhaValida = password_verify($password, $hashComparacao);
 
 $identidadeCentral = is_array($usuario) && $usuario["remote_user_id"] !== null;
+$contaEmpresa = is_array($usuario) && $usuario["company_id"] !== null;
 $usuarioAutenticadoCentralmente = false;
+// Login local válido de conta ainda sem vínculo (criada no PC) entra pela base
+// local, sem esperar o Central: o vínculo chega pelo instantâneo (por e-mail).
+// Só contas vinculadas, inexistentes, inativas ou com senha local inválida
+// consultam o Central.
 if (
     trace_e_instalacao_local() &&
     ($identidadeCentral || !$usuario || !(bool) $usuario["active"] || !$senhaValida)
@@ -71,10 +78,29 @@ if (
 
     if (($autenticacaoCentral["status"] ?? "") === "authenticated") {
         exigir_instalacao_local_ativa($pdo, (int) $autenticacaoCentral["company_id"]);
-        $usuario = $autenticadorCentral->provisionar($pdo, $autenticacaoCentral, $password);
-        $senhaValida = is_array($usuario);
-        $usuarioAutenticadoCentralmente = $senhaValida;
-    } elseif (($autenticacaoCentral["status"] ?? "") === "rejected") {
+        $usuarioProvisionado = $autenticadorCentral->provisionar($pdo, $autenticacaoCentral, $password);
+        if (is_array($usuarioProvisionado) || $identidadeCentral || !$contaEmpresa || !$senhaValida) {
+            $usuario = $usuarioProvisionado;
+            $senhaValida = is_array($usuario);
+            $usuarioAutenticadoCentralmente = $senhaValida;
+        }
+    } elseif (
+        ($autenticacaoCentral["status"] ?? "") === "rejected"
+        && !(
+            // Login local válido que o Central ainda não conhece (criado no PC,
+            // ainda sem vínculo) ou com troca de senha/perfil ainda na fila de
+            // envio: vale o PC até o Central receber a mudança.
+            is_array($usuario) && (bool) $usuario["active"] && $senhaValida
+            && (
+                !$identidadeCentral
+                || ((int) ($autenticacaoCentral["http_status"] ?? 401) === 401
+                    // Conta desativada no Central não entra no PC nem com
+                    // evento local pendente.
+                    && ($autenticacaoCentral["error_code"] ?? "") !== "CONTA_INATIVA"
+                    && (new RepositorioUsuariosSincronizacao($pdo))->temEventoPendente((int) $usuario["id"]))
+            )
+        )
+    ) {
         $statusRemoto = (int) ($autenticacaoCentral["http_status"] ?? 401);
         $statusResposta = in_array($statusRemoto, [402, 429], true) ? $statusRemoto : 401;
         $mensagem = $statusResposta === 401
@@ -98,7 +124,13 @@ if (
     !$senhaValida
 ) {
     usleep(200000);
-    responder_json(["error" => "Credenciais inválidas."], 401);
+    // Só quem sabe a senha descobre que a conta está inativa; o PC usa o
+    // código para não manter o login local de conta desativada no Central.
+    $contaInativa = is_array($usuario) && $senhaValida && !(bool) $usuario["active"];
+    responder_json([
+        "error" => "Credenciais inválidas.",
+        ...($contaInativa ? ["error_code" => "CONTA_INATIVA"] : []),
+    ], 401);
 }
 
 if (($usuario["role"] ?? "") !== "ADMIN_DALLOGIX") {
@@ -137,4 +169,7 @@ responder_json([
     "user" => $session["user"],
     "csrf_token" => gerar_token_csrf(),
     "password_change_required" => false,
+    // Versão de acesso da conta: o PC grava a do Central ao provisionar o login
+    // para não tratar a própria senha recém-autenticada como troca pendente.
+    "auth_version" => (int) $usuario["auth_version"],
 ]);

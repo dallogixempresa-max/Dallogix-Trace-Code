@@ -16,9 +16,14 @@ require_once __DIR__ . "/../../src/Persistencia/RepositorioAuditoriaEventosSincr
 require_once __DIR__ . "/../../src/Persistencia/RepositorioCarregamentosEventos.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioComandosEventos.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioDalasEventos.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioConfiguracaoAcoesDala.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioProdutosEventos.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioRomaneiosEventos.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioStatusDispositivosEventos.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioUsuariosSincronizacao.php";
+
+require_once __DIR__ . "/../../src/Persistencia/RepositorioEventosOperacionaisSincronizados.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioConfiguracoesEmpresaSincronizadas.php";
 
 use App\Aplicacao\InicializadorAcoesDala;
 use App\Aplicacao\ValidadorCodigoBarras;
@@ -28,10 +33,13 @@ use App\Persistencia\RepositorioAuditoriaEventosSincronizacao;
 use App\Persistencia\RepositorioCarregamentosEventos;
 use App\Persistencia\RepositorioComandosEventos;
 use App\Persistencia\RepositorioDalasEventos;
+use App\Persistencia\RepositorioEventosOperacionaisSincronizados;
 use App\Persistencia\RepositorioItensRomaneioSincronizacao;
 use App\Persistencia\RepositorioProdutosEventos;
 use App\Persistencia\RepositorioRomaneiosEventos;
 use App\Persistencia\RepositorioStatusDispositivosEventos;
+use App\Persistencia\RepositorioUsuariosSincronizacao;
+use App\Persistencia\RepositorioConfiguracoesEmpresaSincronizadas;
 
 if (trace_e_instalacao_local()) {
     responder_json(["error" => "Endpoint disponível somente no servidor central."], 403);
@@ -49,6 +57,35 @@ if ($requestContentType === "application/pdf") {
     require __DIR__ . "/receber_relatorio_auditoria.php";
     exit();
 }
+// ===== Frente operacional (início): foto de falha enviada durante a operação =====
+// O PC envia a foto Keyence como JPEG, com o evento KEYENCE_IMAGEM_EVIDENCIA_RECEBIDA
+// no cabeçalho X-Trace-Event (JSON em base64). O evento segue o fluxo normal
+// abaixo e o tratador da evidência usa estes bytes. Central antigo responde 415
+// a este Content-Type e o PC reenvia o mesmo evento como JSON, sem a foto.
+$evidenceImageUpload = null;
+if ($requestContentType === "image/jpeg") {
+    $uploadedEvent = json_decode(
+        (string) base64_decode((string) ($_SERVER["HTTP_X_TRACE_EVENT"] ?? ""), true),
+        true,
+    );
+    $uploadedBytes = file_get_contents("php://input", false, null, 0, 10 * 1024 * 1024 + 1);
+    $uploadedPayload = is_array($uploadedEvent["payload"] ?? null) ? $uploadedEvent["payload"] : [];
+    if (
+        !is_array($uploadedEvent)
+        || ($uploadedPayload["action"] ?? "") !== "KEYENCE_IMAGEM_EVIDENCIA_RECEBIDA"
+        || !is_string($uploadedBytes) || $uploadedBytes === "" || strlen($uploadedBytes) > 10 * 1024 * 1024
+    ) {
+        responder_json(["error" => "Foto de evidência sincronizada inválida."], 422);
+    }
+    $evidenceImageUpload = [
+        "event" => $uploadedEvent,
+        "event_uuid" => strtolower(trim((string) ($uploadedEvent["event_uuid"] ?? ""))),
+        "bytes" => $uploadedBytes,
+    ];
+}
+$operationalEventsRepository = new RepositorioEventosOperacionaisSincronizados($pdo);
+$evidenceStorageRoot = dirname(__DIR__, 3) . "/armazenamento";
+// ===== Frente operacional (fim) =====
 $manifestItemsRepository = new RepositorioItensRomaneioSincronizacao($pdo);
 $auditEventsRepository = new RepositorioAuditoriaEventosSincronizacao($pdo);
 $loadingEventsRepository = new RepositorioCarregamentosEventos($pdo);
@@ -57,6 +94,7 @@ $dalaEventsRepository = new RepositorioDalasEventos($pdo);
 $productEventsRepository = new RepositorioProdutosEventos($pdo);
 $manifestEventsRepository = new RepositorioRomaneiosEventos($pdo, $installationId);
 $deviceStatusEventsRepository = new RepositorioStatusDispositivosEventos($pdo);
+$userSyncRepository = new RepositorioUsuariosSincronizacao($pdo);
 $loadingPreparationService = new ServicoPreparacaoCarregamentoSincronizado(
     $loadingEventsRepository,
     $dalaEventsRepository,
@@ -81,13 +119,15 @@ if ($installationEquipmentId !== null) {
         ], 409);
     }
 }
-$payload = ler_json_da_requisicao();
+$payload = $evidenceImageUpload !== null ? $evidenceImageUpload["event"] : ler_json_da_requisicao();
 $events = isset($payload["events"]) && is_array($payload["events"])
     ? $payload["events"]
     : [$payload];
 $processed = 0;
 $ignored = 0;
 $mappings = [];
+// [produtos] Conflitos de SKU/código de barras aceitos com aviso (não prendem a fila).
+$productWarnings = [];
 if ($events === []) {
     responder_json(["error" => "Nenhum evento de sincronização foi informado."], 422);
 }
@@ -199,6 +239,15 @@ $resolveLoadingId = static function (int $companyId, int $candidateId, int $sour
         $sourceId,
     );
 };
+// Frente operacional: carregamento central do evento pelo id remoto (PC novo)
+// ou pelo id local do PC (PC antigo, que não envia remote_carregamento_id).
+$resolveEventLoadingId = static function (int $companyId, array $data, int $fallbackSourceId = 0) use ($resolveLoadingId): ?int {
+    $remoteId = filter_var($data["remote_carregamento_id"] ?? null, FILTER_VALIDATE_INT);
+    $sourceId = filter_var($data["carregamento_id"] ?? $data["source_carregamento_id"] ?? null, FILTER_VALIDATE_INT);
+    $remoteId = $remoteId !== false && $remoteId > 0 ? (int) $remoteId : 0;
+    $sourceId = $sourceId !== false && $sourceId > 0 ? (int) $sourceId : $fallbackSourceId;
+    return $remoteId > 0 || $sourceId > 0 ? $resolveLoadingId($companyId, $remoteId, $sourceId) : null;
+};
 
 $pdo->beginTransaction();
 try {
@@ -251,6 +300,20 @@ try {
             "QUANTIDADE_PLANEJADA_ATINGIDA",
             "PARADA_FISICA_META_ROMANEIO_CONFIRMADA",
         ], true);
+        // Frente operacional: tratadores idempotentes por event_uuid, aplicados
+        // também no reenvio de um evento que um Central antigo só auditou.
+        $isReplaySafeEvent = $isReplaySafeEvent || in_array($action, [
+            "OCORRENCIA_REGISTRADA",
+            "FALHA_SEM_LEITURA",
+            "PRODUTO_INCORRETO",
+            "RETORNO_REGISTRADO",
+            "ALERTA_FIM_CARGA",
+            "IMAGEM_EVIDENCIA_SOLICITADA",
+            "EVIDENCIA_SEM_LEITURA_SOLICITADA",
+            "PRODUTO_INCORRETO_EVIDENCIA_SOLICITADA",
+            "KEYENCE_IMAGEM_EVIDENCIA_RECEBIDA",
+            "IMAGEM_EVIDENCIA_EXPIRADA",
+        ], true);
         $eventKey = strtolower($eventUuid);
         $replay = array_key_exists($eventKey, $knownEventActions);
         if ($replay && $action === "DALA_EXCLUIDA") {
@@ -272,16 +335,36 @@ try {
 
         if (in_array($action, ["PRODUTO_CADASTRADO", "PRODUTO_ATUALIZADO"], true)) {
             $entityId = $productEventsRepository->salvar($companyId, $data);
+            // [produtos] O PC grava o id do Central no produto local e deixa de
+            // depender do SKU para casar o produto no instantâneo. PC antigo
+            // ignora a chave product_id.
+            $mappings[] = [
+                "event_uuid" => $eventUuid,
+                "aggregate_type" => $entityType,
+                "aggregate_id" => (int) ($event["aggregate_id"] ?? 0),
+                "local" => ["product_id" => (int) ($event["aggregate_id"] ?? 0)],
+                "remote" => ["product_id" => $entityId],
+            ];
+            foreach ($productEventsRepository->consumirAvisos() as $productWarning) {
+                $productWarnings[] = $productWarning;
+            }
         }
 
         if ($action === "PRODUTO_EXCLUIDO") {
             $entityId = $productEventsRepository->excluir($companyId, $data, $entityId);
+            foreach ($productEventsRepository->consumirAvisos() as $productWarning) {
+                $productWarnings[] = $productWarning;
+            }
         }
 
         if (in_array($action, ["ROMANEIO_CRIADO", "ROMANEIO_ATUALIZADO", "ROMANEIO_CANCELADO"], true)) {
             $manifest = $manifestEventsRepository->salvarRomaneio($companyId, $entityId, $data);
             $truck = null;
-            if (is_array($data["truck"] ?? null)) {
+            if (!empty($manifest["locked"])) {
+                // [romaneios] Romaneio reatribuído a outro PC: a cópia antiga deste
+                // PC não altera caminhão, itens nem cancela a operação do novo PC.
+                $event["central_ignored"] = "ROMANEIO_REATRIBUIDO_A_OUTRO_PC";
+            } elseif (is_array($data["truck"] ?? null)) {
                 $truck = $manifestEventsRepository->salvarCaminhao((int) $manifest["id"], $data["truck"]);
             }
             if ($truck !== null && isset($data["items"]) && is_array($data["items"])) {
@@ -294,7 +377,7 @@ try {
                 );
             }
             $entityId = (int) $manifest["id"];
-            if ($action === "ROMANEIO_CANCELADO") {
+            if ($action === "ROMANEIO_CANCELADO" && empty($manifest["locked"])) {
                 $loadingEventsRepository->finalizarPorRomaneio($companyId, (int) $manifest["id"]);
             }
             $mappings[] = [
@@ -322,6 +405,11 @@ try {
                 $data,
             );
             $entityId = (int) $loading["id"];
+            if (!empty($loading["conflict"])) {
+                // [romaneios] Mesmo romaneio/caminhão já ativo em outra Dala: o
+                // carregamento deste PC nasce encerrado e a recusa fica auditada.
+                $event["central_ignored"] = (string) ($loading["ignored_reason"] ?? "CAMINHAO_JA_EM_CARREGAMENTO_EM_OUTRA_DALA");
+            }
             // O PC pode reenviar CARREGAMENTO_PREPARADO depois do ROMANEIO_CANCELADO
             // (fila fora de ordem). Sem isto o carregamento ficava "PREPARANDO" para
             // sempre na central, contando como ativo e travando o deploy.
@@ -362,13 +450,18 @@ try {
                 (int) ($data["source_carregamento_id"] ?? $entityId),
             );
             if ($loadingId > 0) {
+                // [romaneios] Evento atrasado não reabre carregamento encerrado no central.
+                $applied = true;
                 if ($action === "CARREGAMENTO_DALA_DESVINCULADO") {
-                    $loadingEventsRepository->desvincularDala($companyId, $loadingId);
+                    $applied = $loadingEventsRepository->desvincularDala($companyId, $loadingId);
                 } else {
                     $equipmentId = $findEquipment($companyId, $data);
                     if ($equipmentId) {
-                        $loadingEventsRepository->vincularDala($companyId, $loadingId, $equipmentId);
+                        $applied = $loadingEventsRepository->vincularDala($companyId, $loadingId, $equipmentId);
                     }
+                }
+                if (!$applied) {
+                    $event["central_ignored"] = "CARREGAMENTO_JA_FINALIZADO_NO_CENTRAL";
                 }
                 $entityId = $loadingId;
             }
@@ -405,8 +498,11 @@ try {
                             $manifestEventsRepository->sincronizarStatusCarregamento($companyId, $loadingId, $state);
                         }
                     } else {
-                        $loadingEventsRepository->atualizarEstado($companyId, $loadingId, $state);
-                        $manifestEventsRepository->sincronizarStatusCarregamento($companyId, $loadingId, $state);
+                        $loadingEventsRepository->atualizarEstado($companyId, $loadingId, $state)
+                            ? $manifestEventsRepository->sincronizarStatusCarregamento($companyId, $loadingId, $state)
+                            // [romaneios] Evento atrasado do PC sobre carregamento que o
+                            // central já encerrou ou cancelou: não reabre e fica auditado.
+                            : ($event["central_ignored"] = "CARREGAMENTO_JA_FINALIZADO_NO_CENTRAL");
                     }
                     $entityId = $loadingId;
                 }
@@ -452,54 +548,40 @@ try {
             }
         }
 
-        if (in_array($action, ["USUARIO_CRIADO", "USUARIO_ATUALIZADO"], true)) {
-            // Login criado/alterado no PC passa a valer no Central (mesmo e-mail,
-            // mesmo hash de senha). Só perfis da empresa; nunca mexe em login de
-            // outra empresa nem no administrador da plataforma.
-            $userEmail = strtolower(trim((string) ($data["email"] ?? "")));
-            $userRole = strtoupper(trim((string) ($data["role"] ?? "")));
-            $userHash = (string) ($data["password_hash"] ?? "");
-            $userName = trim((string) ($data["name"] ?? ""));
-            if (filter_var($userEmail, FILTER_VALIDATE_EMAIL)
-                && in_array($userRole, ["ADMIN_EMPRESA", "USUARIO"], true)
-                && preg_match('/^\$2[aby]\$\d{2}\$[.\/A-Za-z0-9]{53}$/', $userHash) === 1) {
-                $findUser = $pdo->prepare("SELECT id, company_id FROM usuarios WHERE email = :email LIMIT 1 FOR UPDATE");
-                $findUser->execute(["email" => $userEmail]);
-                $existingUser = $findUser->fetch(PDO::FETCH_ASSOC);
-                $userActive = filter_var($data["active"] ?? true, FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
-                $mustChange = filter_var($data["must_change_password"] ?? false, FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
-                if ($existingUser === false) {
-                    $pdo->prepare(
-                        "INSERT INTO usuarios (company_id, name, email, password_hash, role, active, must_change_password)
-                         VALUES (:company_id, :name, :email, :password_hash, :role, :active, :must_change)",
-                    )->execute([
-                        "company_id" => $companyId,
-                        "name" => $userName !== "" ? $userName : $userEmail,
-                        "email" => $userEmail,
-                        "password_hash" => $userHash,
-                        "role" => $userRole,
-                        "active" => $userActive,
-                        "must_change" => $mustChange,
-                    ]);
-                    $entityId = (int) $pdo->lastInsertId();
-                } elseif ((int) ($existingUser["company_id"] ?? 0) === $companyId) {
-                    $pdo->prepare(
-                        "UPDATE usuarios SET name = :name, role = :role, active = :active,
-                             password_hash = :password_hash, must_change_password = :must_change
-                         WHERE id = :id AND company_id = :company_id",
-                    )->execute([
-                        "name" => $userName !== "" ? $userName : $userEmail,
-                        "role" => $userRole,
-                        "active" => $userActive,
-                        "password_hash" => $userHash,
-                        "must_change" => $mustChange,
-                        "id" => (int) $existingUser["id"],
-                        "company_id" => $companyId,
-                    ]);
-                    $entityId = (int) $existingUser["id"];
-                }
+        // --- Usuários (PC -> Central) -------------------------------------
+        if (in_array($action, ["USUARIO_CRIADO", "USUARIO_ATUALIZADO", "SENHA_ATUALIZADA"], true)) {
+            // CRIADO nunca altera conta existente; ATUALIZADO/SENHA só em conta
+            // ligada a este PC, só nos campos alterados e só a partir da versão
+            // atual. Nunca administrador nem outra empresa. Payload de PC
+            // antigo (sem e-mail/hash/versão) é aceito sem aplicar nada.
+            $userSync = $userSyncRepository->aplicarEventoDoPc(
+                $companyId,
+                $installationId,
+                $action,
+                $data,
+                (int) ($event["aggregate_id"] ?? 0),
+                $replay,
+            );
+            if ($userSync["entity_id"] > 0) {
+                $entityId = $userSync["entity_id"];
+            }
+            if ($userSync["mapping"] !== null) {
+                $mappings[] = array_merge([
+                    "event_uuid" => $eventUuid,
+                    "aggregate_type" => $entityType,
+                    "aggregate_id" => (int) ($event["aggregate_id"] ?? 0),
+                ], $userSync["mapping"]);
+            }
+            $event["sync_result"] = $userSync["resultado"];
+            if (str_starts_with($userSync["resultado"], "conflito") || str_starts_with($userSync["resultado"], "recusado")) {
+                error_log("Dallogix Trace [sincronizacao.usuarios]: evento {$eventUuid} {$action} {$userSync["resultado"]}.");
+            }
+            if (is_array($event["payload"]["data"] ?? null) && array_key_exists("password_hash", $event["payload"]["data"])) {
+                // A auditoria não guarda o hash da senha.
+                $event["payload"]["data"]["password_hash"] = "[redigido]";
             }
         }
+        // --- fim Usuários ---------------------------------------------------
 
         if (in_array($action, ["REMOCAO_UNIDADE_E_PARADA_FISICA_CONFIRMADAS", "PARADA_FISICA_META_PRODUTO_CONFIRMADA", "PARADA_FISICA_META_ROMANEIO_CONFIRMADA"], true)) {
             $sourceLoadingId = (int) ($data["carregamento_id"] ?? $entityId);
@@ -1242,6 +1324,171 @@ try {
             }
         }
 
+        // Dalas/PCs: ações e gatilhos configurados no PC (estado completo).
+        // Uma configuração inválida não derruba o lote: fica só na auditoria.
+        if ($action === App\Persistencia\RepositorioConfiguracaoAcoesDala::EVENTO_PC) {
+            $actionsEquipmentId = $findEquipment($companyId, $data);
+            try {
+                (new App\Persistencia\RepositorioConfiguracaoAcoesDala($pdo))
+                    ->aplicarDoPc($companyId, $actionsEquipmentId, $data);
+            } catch (RuntimeException $actionsException) {
+                registrar_log_erro($actionsException, "sincronizacao.eventos.acoes_dala");
+            }
+            $entityId = $actionsEquipmentId;
+        }
+
+        // ===== Frente operacional (início) =====
+        // O que o PC registra durante a operação passa a existir também no
+        // Central (antes só ia para logs_auditoria): ocorrências, retornos,
+        // fotos de falha, alerta de fim de carga e comandos dados no PC.
+        $operationalSourceId = (int) ($event["aggregate_id"] ?? $eventPayload["entity_id"] ?? 0);
+        if ($entityType === "ocorrencia" && in_array($action, RepositorioEventosOperacionaisSincronizados::ACOES_OCORRENCIA, true)) {
+            $entityId = $operationalEventsRepository->registrarOcorrencia(
+                $companyId,
+                $installationId,
+                $resolveEventLoadingId($companyId, $data),
+                $operationalSourceId,
+                $eventUuid,
+                $action,
+                $data,
+            );
+        }
+        if ($action === "LEITURA_ERRO_SUBSTITUIDA") {
+            $replacementNote = trim((string) ($data["note"] ?? "")) !== ""
+                ? (string) $data["note"]
+                : "ERROR substituído por código válido na mesma saca.";
+            if (is_array($data["neutralized_occurrence_ids"] ?? null)) {
+                $operationalEventsRepository->neutralizarOcorrencias(
+                    $companyId,
+                    $installationId,
+                    $data["neutralized_occurrence_ids"],
+                    $replacementNote,
+                );
+            }
+            $replacementEvidenceLoadingId = (int) ($data["discarded_evidence_requests"] ?? 0) > 0 && $installationEquipmentId !== null
+                ? $resolveEventLoadingId($companyId, $data) : null;
+            if ($replacementEvidenceLoadingId !== null) {
+                $operationalEventsRepository->descartarEvidenciaSemLeitura(
+                    $replacementEvidenceLoadingId,
+                    (int) $installationEquipmentId,
+                    trim((string) ($data["sensor_event_uuid"] ?? "")),
+                    $replacementNote,
+                );
+            }
+        }
+        if ($action === "RETORNO_REGISTRADO" && $entityType === "retorno") {
+            // Carregamento ou leitura de origem não localizados (Dala excluída
+            // ou revinculada, histórico anterior ao revínculo): o retorno fica
+            // só na auditoria, com aviso, e o lote segue. Nunca descontar às
+            // cegas uma saca sem a leitura de origem no Central.
+            $returnLoadingId = $resolveEventLoadingId($companyId, $data);
+            $returnReading = $returnLoadingId === null ? null : $operationalEventsRepository->localizarLeituraDeOrigem(
+                $companyId,
+                $returnLoadingId,
+                trim((string) ($data["leitura_sync_event_uuid"] ?? "")),
+                (int) ($data["leitura_id"] ?? 0),
+            );
+            $returnId = $returnLoadingId === null || $returnReading === null ? null : $operationalEventsRepository->registrarRetorno(
+                $companyId,
+                $returnLoadingId,
+                $eventUuid,
+                $data,
+                $returnReading,
+            );
+            if ($returnId !== null) {
+                $entityId = $returnId;
+            } else {
+                $entityType = "retorno_origem";
+                registrar_log_erro(
+                    new RuntimeException($returnLoadingId === null
+                        ? "Retorno sincronizado sem carregamento no Central; mantido só na auditoria."
+                        : "Retorno sincronizado sem a leitura de origem no Central; a saca não foi descontada."),
+                    "sincronizacao.eventos.retorno",
+                    [
+                        "company_id" => $companyId,
+                        "contexto" => [
+                            "installation_id" => $installationId,
+                            "event_uuid" => $eventUuid,
+                            "source_retorno_id" => $operationalSourceId,
+                        ],
+                    ],
+                );
+            }
+        }
+        if ($entityType === "evidence_request" && is_array($data["evidence_request"] ?? null) && $installationEquipmentId !== null) {
+            $evidenceLoadingId = $resolveEventLoadingId($companyId, $data);
+            if ($evidenceLoadingId !== null) {
+                $evidenceRequestId = $operationalEventsRepository->registrarEvidencia(
+                    $companyId,
+                    (int) $installationEquipmentId,
+                    $evidenceLoadingId,
+                    $data["evidence_request"],
+                    is_array($data["image"] ?? null) ? $data["image"] : null,
+                    $evidenceImageUpload !== null && $evidenceImageUpload["event_uuid"] === $eventKey
+                        ? $evidenceImageUpload["bytes"] : null,
+                    $evidenceStorageRoot,
+                );
+                if ($evidenceRequestId !== null) {
+                    $entityId = $evidenceRequestId;
+                }
+            }
+        }
+        if ($action === "ALERTA_FIM_CARGA" && $entityType === "carregamento") {
+            // A auditoria passa a apontar o carregamento central e a guardar a
+            // mensagem em $.message, que é onde o monitoramento a lê.
+            $alertLoadingId = $resolveEventLoadingId($companyId, $data, $operationalSourceId);
+            if ($alertLoadingId !== null) {
+                $entityId = $alertLoadingId;
+            } else {
+                // Nunca ligar o aviso ao carregamento central de mesmo id de outra Dala.
+                $entityType = "carregamento_origem";
+            }
+            if (trim((string) ($data["message"] ?? "")) !== "") {
+                $event["message"] = trim((string) $data["message"]);
+            }
+        }
+        if (in_array($action, ["COMANDO_CLP_CONCLUIDO", "COMANDO_CLP_EXPIRADO"], true)
+            && $entityType === "solicitacao_comando_clp" && $installationEquipmentId !== null) {
+            $pcRemoteCommandId = filter_var($data["remote_command_id"] ?? null, FILTER_VALIDATE_INT);
+            $pcCommandLoadingId = $pcRemoteCommandId !== false && $pcRemoteCommandId > 0
+                ? null : $resolveEventLoadingId($companyId, $data);
+            if ($pcCommandLoadingId !== null) {
+                // Comando dado no PC: o Central guarda uma cópia já concluída para
+                // o histórico e o sentido da reversão. A auditoria não muda.
+                $operationalEventsRepository->registrarComandoDoPc(
+                    $companyId,
+                    $installationId,
+                    (int) $installationEquipmentId,
+                    $pcCommandLoadingId,
+                    $operationalSourceId,
+                    (string) ($data["command"] ?? ""),
+                    $action === "COMANDO_CLP_EXPIRADO" ? "ERRO" : strtoupper(trim((string) ($data["status"] ?? "ERRO"))),
+                    $data["message"] ?? ($action === "COMANDO_CLP_EXPIRADO" ? "Tempo de confirmação do gateway expirado." : null),
+                    $data["command_requested_at"] ?? null,
+                    $data["command_completed_at"] ?? null,
+                );
+            }
+        }
+        // ===== Frente operacional (fim) =====
+
+        // --- relatorios-config: configurações da empresa alteradas num PC ---
+        // Evento antigo (sem os valores) ou inválido fica só na auditoria;
+        // nunca rejeita o lote.
+        if ($action === "CONFIGURACAO_ATUALIZADA") {
+            $companySettingsRepository = new RepositorioConfiguracoesEmpresaSincronizadas($pdo);
+            $companySettingsRepository->aplicarDoPc($companyId, $data);
+            $companySettingsDiscard = $companySettingsRepository->consumirDescarte();
+            if ($companySettingsDiscard !== null) {
+                registrar_log_erro(
+                    new RuntimeException($companySettingsDiscard),
+                    "sincronizacao.eventos.configuracoes_empresa",
+                    ["company_id" => $companyId, "contexto" => ["installation_id" => $installationId, "event_uuid" => $eventUuid]],
+                );
+            }
+            $entityId = $companyId;
+        }
+        // --- fim relatorios-config ---
+
         if ($action === "DALA_CADASTRADA" || $action === "DALA_ATUALIZADA") {
             $mappings[] = [
                 "event_uuid" => $eventUuid,
@@ -1271,8 +1518,39 @@ try {
     }
     // O lote inteiro volta para o PC e é reenviado. Sem este registro, a causa
     // da recusa só existia na resposta HTTP e não dava para auditar depois.
-    registrar_log_erro($exception, "sincronizacao.eventos.rejeitado");
+    // [filas-logs] O endpoint roda sem sessão: a empresa e o PC vêm da
+    // credencial da instalação, para a recusa aparecer ao ADMIN_EMPRESA.
+    registrar_log_erro($exception, "sincronizacao.eventos.rejeitado", [
+        "company_id" => $companyId,
+        "contexto" => [
+            "installation_id" => $installationId,
+            "installation_name" => (string) ($company["installation_name"] ?? ""),
+            "equipment_id" => $installationEquipmentId,
+            "equipment_code" => $assignedEquipmentCode,
+            "event_uuid" => isset($eventUuid) ? (string) $eventUuid : null,
+            "action" => isset($action) ? (string) $action : null,
+        ],
+    ]);
     responder_json(["error" => $exception->getMessage()], 422);
 }
 
-responder_json(["data" => ["processed" => $processed, "ignored" => $ignored, "mappings" => $mappings]]);
+// [produtos] Aviso visível no Central (logs de erro da empresa) e na resposta.
+foreach ($productWarnings as $productWarning) {
+    try {
+        $pdo->prepare(
+            "INSERT INTO logs_erros (company_id, user_id, origem, mensagem, contexto)
+             VALUES (:company_id, NULL, 'sincronizacao.produtos.conflito', :mensagem, :contexto)",
+        )->execute([
+            "company_id" => $companyId,
+            "mensagem" => mb_substr($productWarning, 0, 1000),
+            "contexto" => json_encode(["installation_id" => $installationId], JSON_UNESCAPED_UNICODE),
+        ]);
+    } catch (Throwable $loggingException) {
+        error_log("Dallogix Trace [sincronizacao.produtos.conflito]: {$productWarning}");
+    }
+}
+$responseData = ["processed" => $processed, "ignored" => $ignored, "mappings" => $mappings];
+if ($productWarnings !== []) {
+    $responseData["warnings"] = $productWarnings;
+}
+responder_json(["data" => $responseData]);

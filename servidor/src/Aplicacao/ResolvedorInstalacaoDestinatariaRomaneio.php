@@ -55,12 +55,10 @@ final class ResolvedorInstalacaoDestinatariaRomaneio
         if (count($installations) === 1) {
             return (int) $installations[0]["id"];
         }
-        if (count($installations) > 1) {
-            throw new DomainException(
-                "A conta logada não identifica um único PC industrial para receber este romaneio.",
-            );
-        }
 
+        // Com 2 ou mais PCs e nenhum escolhido, o romaneio fica sem PC fixo: o
+        // destino é definido ao preparar o carregamento escolhendo a Dala. Quem
+        // cria PCs é o Master, então created_by nunca identifica o admin da empresa.
         return null;
     }
 }

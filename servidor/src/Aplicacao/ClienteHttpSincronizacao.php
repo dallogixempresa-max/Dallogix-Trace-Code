@@ -84,9 +84,14 @@ final class ClienteHttpSincronizacao
     }
 
     /** @param array<string,string> $metadataHeaders @return array{ok:bool,error:string,http_code:int,response?:array<string,mixed>} */
-    public function postarArquivo(string $remoteUrl, string $body, string $token, array $metadataHeaders): array
-    {
-        $headers = ["Accept: application/json", "Content-Type: application/pdf"];
+    public function postarArquivo(
+        string $remoteUrl,
+        string $body,
+        string $token,
+        array $metadataHeaders,
+        string $contentType = "application/pdf",
+    ): array {
+        $headers = ["Accept: application/json", "Content-Type: " . $contentType];
         if ($token !== "") {
             if (preg_match('/[\r\n]/', $token) === 1) {
                 return ["ok" => false, "error" => "Token de sincronização inválido.", "http_code" => 0];

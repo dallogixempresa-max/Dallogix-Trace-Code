@@ -52,7 +52,12 @@ final class ServicoPreparacaoCarregamentoSincronizado
             $manifestData,
         );
         $truckData = is_array($data["truck"] ?? null) ? $data["truck"] : $data;
-        $truck = $this->romaneios->salvarCaminhao((int) $manifest["id"], $truckData);
+        // [romaneios] Romaneio reatribuído a outro PC: a cópia antiga deste PC
+        // só localiza o caminhão, sem sobrescrever placa/motorista do central.
+        $truck = !empty($manifest["locked"])
+            ? ($this->romaneios->localizarCaminhaoExistente((int) $manifest["id"], $truckData)
+                ?? $this->romaneios->salvarCaminhao((int) $manifest["id"], $truckData))
+            : $this->romaneios->salvarCaminhao((int) $manifest["id"], $truckData);
         $equipmentId = $this->dalas->obterIdDalaVinculada(
             $companyId,
             $installationEquipmentId,
@@ -71,6 +76,32 @@ final class ServicoPreparacaoCarregamentoSincronizado
         if ($loadingId === null) {
             $loadingId = $this->carregamentos->localizarPorOrigem($companyId, $installationId, $sourceLoadingId);
         }
+        // [romaneios] Reenvio atrasado não reabre um carregamento que o central
+        // já encerrou (ou recusou por conflito, abaixo).
+        $conflict = false;
+        $ignoredReason = null;
+        $alreadyFinished = $loadingId !== null
+            && $this->carregamentos->obterEstado($companyId, $loadingId) === "FINALIZADO";
+        if ($alreadyFinished) {
+            $state = "FINALIZADO";
+        } elseif ($state !== "FINALIZADO" && !empty($manifest["locked"])
+            && in_array($this->romaneios->obterStatusRomaneio($companyId, (int) $manifest["id"]), ["FINALIZADO", "CANCELADO"], true)
+        ) {
+            // [romaneios] Romaneio reatribuído a outro PC e já encerrado lá: a
+            // cópia antiga deste PC não abre uma segunda carga sobre ele.
+            $state = "FINALIZADO";
+            $conflict = true;
+            $ignoredReason = "ROMANEIO_REATRIBUIDO_JA_ENCERRADO";
+        } elseif ($state !== "FINALIZADO"
+            && $this->carregamentos->localizarOutroAtivoDoCaminhao($companyId, (int) $manifest["id"], (int) $truck["id"], $loadingId) !== null
+        ) {
+            // O mesmo romaneio/caminhão já está em operação em outra Dala. O
+            // carregamento deste PC fica registrado, mas encerrado: sai do
+            // instantâneo deste PC, que o finaliza por ausência, e o lote segue.
+            $state = "FINALIZADO";
+            $conflict = true;
+            $ignoredReason = "CAMINHAO_JA_EM_CARREGAMENTO_EM_OUTRA_DALA";
+        }
         $loadingId = $this->carregamentos->salvar([
             "source_id" => $sourceLoadingId,
             "installation_id" => $installationId,
@@ -88,22 +119,38 @@ final class ServicoPreparacaoCarregamentoSincronizado
             "company_id" => $companyId,
         ], $loadingId);
 
-        if (isset($data["items"]) && is_array($data["items"]) && $data["items"] !== []) {
-            $this->itensRomaneio->substituirItens(
+        if ($conflict) {
+            $this->carregamentos->registrarConflito(
                 $companyId,
-                (int) $manifest["id"],
-                (int) $truck["id"],
-                $data["items"],
-                [$this->produtos, "salvarVarios"],
+                $loadingId,
+                $ignoredReason === "ROMANEIO_REATRIBUIDO_JA_ENCERRADO"
+                    ? "RECUSADO: ROMANEIO REATRIBUÍDO A OUTRA DALA E JÁ ENCERRADO"
+                    : "RECUSADO: CAMINHÃO JÁ EM CARREGAMENTO EM OUTRA DALA",
             );
+        } else {
+            // [romaneios] Romaneio reatribuído a outro PC: os itens são do central.
+            if (empty($manifest["locked"]) && isset($data["items"]) && is_array($data["items"]) && $data["items"] !== []) {
+                $this->itensRomaneio->substituirItens(
+                    $companyId,
+                    (int) $manifest["id"],
+                    (int) $truck["id"],
+                    $data["items"],
+                    [$this->produtos, "salvarVarios"],
+                );
+            }
+            if (!$alreadyFinished) {
+                // Encerrado no central: o status do romaneio já foi decidido lá.
+                $this->romaneios->sincronizarStatusCarregamento($companyId, $loadingId, $state);
+            }
         }
-        $this->romaneios->sincronizarStatusCarregamento($companyId, $loadingId, $state);
 
         return [
             "id" => $loadingId,
             "manifest_id" => (int) $manifest["id"],
             "truck_id" => (int) $truck["id"],
             "equipment_id" => $equipmentId,
+            "conflict" => $conflict,
+            "ignored_reason" => $ignoredReason,
         ];
     }
 }

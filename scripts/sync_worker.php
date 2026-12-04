@@ -71,6 +71,8 @@ if (trace_e_instalacao_local()) {
             $eventosSensorReenfileirados,
         ));
     }
+    // O reenvio único de ocorrências e retornos é feito por
+    // ServicoSincronizacaoRemota quando o Central anuncia a capacidade.
 }
 $summary = $sincronizacao->processarLote($batchSize);
 $remoteSummary = (new ServicoSincronizacaoRemota($connection))->sincronizarConfiguracaoDaInstalacao();

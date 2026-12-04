@@ -90,6 +90,41 @@ export async function readRecoveryImage({ path, capturedAt }) {
 }
 
 /**
+ * Tira da fila de entrada uma foto sem correspondência após o prazo: move
+ * para <fila>/descartadas com um manifesto, sem apagar. Retorna false se a
+ * foto já saiu da fila. Mesmo nome já descartado com outro conteúdo: lança
+ * e mantém os dois arquivos.
+ */
+export async function discardUnmatchedImage({ inboxDirectory, name, reason, details = {} }) {
+  const discardedDirectory = join(inboxDirectory, "descartadas");
+  await mkdir(discardedDirectory, { recursive: true, mode: 0o770 });
+  const source = join(inboxDirectory, name);
+  const destination = join(discardedDirectory, name);
+  try {
+    await link(source, destination);
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    if (error.code !== "EEXIST") throw error;
+    const [sourceBytes, destinationBytes] = await Promise.all([readFile(source), readFile(destination)]);
+    if (sha256(sourceBytes) !== sha256(destinationBytes)) {
+      throw new Error("Já existe foto descartada com o mesmo nome e outro conteúdo.");
+    }
+  }
+  const manifest = join(discardedDirectory, `${name}.json`);
+  const temporary = `${manifest}.${randomUUID()}.tmp`;
+  await writeFile(temporary, JSON.stringify({
+    discarded_at: new Date().toISOString(),
+    reason: "sem_correspondencia_apos_prazo",
+    match_reason: reason,
+    file: name,
+    ...details,
+  }, null, 2), { flag: "wx", mode: 0o600 });
+  await rename(temporary, manifest);
+  await unlink(source).catch((error) => { if (error.code !== "ENOENT") throw error; });
+  return true;
+}
+
+/**
  * Imports recent Keyence error images from a read-only host-folder mount into
  * the durable Trace inbox. Source files are never changed or removed.
  */

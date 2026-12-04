@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
+require_once __DIR__ . "/../../src/Aplicacao/PainelTecnicoCentral.php";
 
 $user = require_session_user();
 if ($_SERVER["REQUEST_METHOD"] !== "GET") {
@@ -24,6 +25,34 @@ if ($equipmentId) {
     );
     $count->execute(["equipment_id" => $equipmentId, "company_id" => $user["company_id"]]);
     $total = (int) $count->fetchColumn();
+    // Histórico da Dala no Central: inclui os comandos dados no PC desta Dala
+    // (eventos COMANDO_CLP_* em logs_auditoria, últimos 90 dias). No PC a
+    // tabela local já tem todos os comandos.
+    $pcCommands = [];
+    if (!trace_e_instalacao_local()) {
+        $equipmentStatement = db()->prepare(
+            "SELECT id, company_id, name, equipment_code FROM equipamentos
+             WHERE id = :equipment_id AND company_id = :company_id",
+        );
+        $equipmentStatement->execute(["equipment_id" => $equipmentId, "company_id" => $user["company_id"]]);
+        $equipmentsById = [];
+        foreach ($equipmentStatement->fetchAll() as $equipment) {
+            $equipmentsById[(int) $equipment["id"]] = $equipment;
+        }
+        if ($equipmentsById !== []) {
+            $pcCommands = array_values(array_filter(
+                App\Aplicacao\PainelTecnicoCentral::carregarComandosDosPcs(
+                    db(),
+                    (int) $user["company_id"],
+                    $equipmentsById,
+                    5000,
+                    90,
+                ),
+                static fn (array $command): bool => $command["equipment_id"] === (int) $equipmentId,
+            ));
+        }
+        $total += count($pcCommands);
+    }
     $pages = max(1, (int) ceil($total / $perPage));
     $page = min($requestedPage, $pages);
     $offset = ($page - 1) * $perPage;
@@ -39,11 +68,16 @@ if ($equipmentId) {
     );
     $statement->bindValue(":equipment_id", (int) $equipmentId, PDO::PARAM_INT);
     $statement->bindValue(":company_id", (int) $user["company_id"], PDO::PARAM_INT);
-    $statement->bindValue(":per_page", $perPage, PDO::PARAM_INT);
-    $statement->bindValue(":offset", $offset, PDO::PARAM_INT);
+    // Com comandos do PC, a página sai da mescla: lê do Central desde o início.
+    $statement->bindValue(":per_page", $pcCommands === [] ? $perPage : $offset + $perPage, PDO::PARAM_INT);
+    $statement->bindValue(":offset", $pcCommands === [] ? $offset : 0, PDO::PARAM_INT);
     $statement->execute();
+    $rows = $statement->fetchAll();
+    if ($pcCommands !== []) {
+        $rows = App\Aplicacao\PainelTecnicoCentral::paginaHistoricoDala($rows, $pcCommands, $offset, $perPage);
+    }
     json_response([
-        "data" => $statement->fetchAll(),
+        "data" => $rows,
         "pagination" => ["page" => $page, "per_page" => $perPage, "total" => $total, "pages" => $pages],
     ]);
 }

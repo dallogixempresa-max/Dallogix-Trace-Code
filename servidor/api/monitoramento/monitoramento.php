@@ -17,11 +17,11 @@ if ($periodDays === false) {
     responder_json(["error" => "Período de monitoramento inválido."], 422);
 }
 session_write_close();
-$limiteSemSinal = limite_sinal_clp_segundos();
+$limiteSemSinal = limite_sinal_monitoramento_segundos(limite_sinal_clp_segundos());
 $service = new ServicoMonitoramento(obter_conexao_banco());
 $companyId = (int) $usuario["company_id"];
 $periodDays = (int) $periodDays;
-$scannerSignalLimit = limite_sinal_scanner_segundos();
+$scannerSignalLimit = limite_sinal_monitoramento_segundos(limite_sinal_scanner_segundos());
 
 $view = (string) ($_GET["view"] ?? "");
 $snapshot = match ($view) {
