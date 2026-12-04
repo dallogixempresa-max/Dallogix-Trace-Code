@@ -248,6 +248,19 @@ try {
             (int) $equipmentId,
             filter_var($payload["reassign_installation"] ?? false, FILTER_VALIDATE_BOOLEAN),
         );
+    if (!\App\Aplicacao\ReatribuicaoDestinoRomaneio::perfilPodeAplicar((string) $usuarioAtor["role"], $reassignment)) {
+        $pdo->rollBack();
+        $fromName = \App\Aplicacao\ReatribuicaoDestinoRomaneio::nomeInstalacao($pdo, (int) $usuarioAtor["company_id"], $reassignment["from"]);
+        responder_json(
+            [
+                "error" => "Este romaneio está destinado ao PC " . ($fromName ?? "#" . $reassignment["from"])
+                    . ". Peça à supervisão para transferi-lo ao PC " . $reassignment["to_name"]
+                    . " ou prepare o carregamento numa Dala desse PC.",
+                "code" => "REASSIGN_FORBIDDEN",
+            ],
+            403,
+        );
+    }
     if ($reassignment["action"] === "confirm") {
         $pdo->rollBack();
         $fromName = \App\Aplicacao\ReatribuicaoDestinoRomaneio::nomeInstalacao($pdo, (int) $usuarioAtor["company_id"], $reassignment["from"]);

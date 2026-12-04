@@ -92,6 +92,23 @@ final class ReatribuicaoDestinoRomaneio
         return ["action" => $action, "from" => $current["effective"], "to" => $target["id"], "to_name" => $target["name"]];
     }
 
+    /**
+     * Tirar o romaneio do PC a que ele já estava destinado é decisão da gestão
+     * (mesma regra da troca de destino no PATCH de romaneios). Definir o destino
+     * de um romaneio sem PC fixo continua livre para quem prepara o carregamento.
+     *
+     * @param array{action:string,from:?int} $reassignment resultado de paraPreparacao
+     */
+    public static function perfilPodeAplicar(string $role, array $reassignment): bool
+    {
+        if (!in_array($reassignment["action"] ?? "none", ["assign", "confirm"], true)
+            || ($reassignment["from"] ?? null) === null) {
+            return true;
+        }
+
+        return in_array($role, ["ADMIN_EMPRESA", "SUPERVISOR"], true);
+    }
+
     public static function nomeInstalacao(PDO $pdo, int $companyId, ?int $installationId): ?string
     {
         if ($installationId === null) {

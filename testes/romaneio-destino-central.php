@@ -108,7 +108,25 @@ verificar(ReatribuicaoDestinoRomaneio::paraPreparacao($pdo, 7, $rOrigemA, 12, fa
 $rDivisao = $romaneio("R-DIVISAO", 1, null, "EM_ANDAMENTO");
 $pdo->exec("INSERT INTO carregamentos (company_id, equipment_id, romaneio_id, truck_id, state) VALUES (7, 11, {$rDivisao}, 1, 'CARREGANDO')");
 verificar(ReatribuicaoDestinoRomaneio::paraPreparacao($pdo, 7, $rDivisao, 12, false)["action"] === "none", "Divisão de carga (já há carregamento) não reatribui.");
+// Quem tira o romaneio de um PC que já era o destino é a gestão; o operador
+// (USUARIO) só define destino de romaneio sem PC fixo.
+$transferir = ["action" => "confirm", "from" => 11, "to" => 12, "to_name" => "PC B"];
+$transferirConfirmado = ["action" => "assign", "from" => 11, "to" => 12, "to_name" => "PC B"];
+$definirSemPc = ["action" => "assign", "from" => null, "to" => 12, "to_name" => "PC B"];
+verificar(!ReatribuicaoDestinoRomaneio::perfilPodeAplicar("USUARIO", $transferir), "USUARIO não recebe a confirmação de transferência.");
+verificar(!ReatribuicaoDestinoRomaneio::perfilPodeAplicar("USUARIO", $transferirConfirmado), "USUARIO não transfere o romaneio mesmo reenviando com reassign_installation.");
+verificar(ReatribuicaoDestinoRomaneio::perfilPodeAplicar("USUARIO", $definirSemPc), "USUARIO define o destino de romaneio sem PC fixo ao preparar.");
+verificar(ReatribuicaoDestinoRomaneio::perfilPodeAplicar("USUARIO", ["action" => "none", "from" => 11, "to" => null, "to_name" => null]), "Sem mudança de destino o USUARIO prepara normalmente.");
+foreach (["ADMIN_EMPRESA", "SUPERVISOR"] as $gestao) {
+    verificar(ReatribuicaoDestinoRomaneio::perfilPodeAplicar($gestao, $transferir) && ReatribuicaoDestinoRomaneio::perfilPodeAplicar($gestao, $transferirConfirmado), "{$gestao} transfere o romaneio com confirmação.");
+}
 $endpoint = (string) file_get_contents(__DIR__ . "/../servidor/api/operacoes/carregamentos.php");
+$guardaPerfil = strpos($endpoint, 'ReatribuicaoDestinoRomaneio::perfilPodeAplicar((string) $usuarioAtor["role"], $reassignment)');
+$pedeConfirmacao = strpos($endpoint, 'if ($reassignment["action"] === "confirm")');
+$gravaDestino = strpos($endpoint, 'if ($reassignment["action"] === "assign")');
+verificar($guardaPerfil !== false && $pedeConfirmacao !== false && $gravaDestino !== false
+    && $guardaPerfil < $pedeConfirmacao && $pedeConfirmacao < $gravaDestino
+    && str_contains(substr($endpoint, $guardaPerfil, $pedeConfirmacao - $guardaPerfil), "403"), "A preparação recusa (403) a transferência por perfil operacional antes de pedir confirmação ou gravar o destino.");
 verificar(str_contains($endpoint, '"code" => "REASSIGN_REQUIRED"') && str_contains($endpoint, 'ReatribuicaoDestinoRomaneio::paraPreparacao('), "A preparação no central usa a reatribuição explícita.");
 $update = (string) file_get_contents(__DIR__ . "/../servidor/api/romaneios/romaneios.php");
 verificar(str_contains($update, 'array_key_exists("installation_id", $payload) && !trace_e_instalacao_local()')
