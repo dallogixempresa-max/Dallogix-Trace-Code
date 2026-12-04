@@ -114,6 +114,21 @@ if ($action === "STATUS") {
 /** Atraso máximo entre a passagem da saca e a foto de falha do leitor. */
 const TRACE_FAILURE_PHOTO_MAX_DELAY_MS = 10000;
 
+/**
+ * Modo "leitor" (PDV): a passagem é registrada quando chega o ERROR do leitor,
+ * e a foto de falha sai no mesmo disparo. O relógio do Keyence (horário do
+ * arquivo) pode ficar alguns milissegundos antes do horário da passagem; sem
+ * folga a foto era recusada (carregamento 184, 04/12/2026: foto 16 ms antes).
+ * As sacas vêm com segundos de intervalo, então 500 ms não alcança a saca
+ * anterior. Nos outros modos a regra continua estrita (0).
+ */
+const TRACE_FAILURE_PHOTO_BEFORE_PASSAGE_PDV_MS = 500;
+
+function trace_failure_photo_before_passage_ms(): int
+{
+    return trace_scanner_link_mode() === "leitor" ? TRACE_FAILURE_PHOTO_BEFORE_PASSAGE_PDV_MS : 0;
+}
+
 $proximaPassagem = "(SELECT MIN(next_event.event_at_epoch_ms)
     FROM eventos_sensor next_event
     WHERE next_event.carregamento_id = s.carregamento_id
@@ -153,7 +168,8 @@ if ($action === "PENDING_IMAGES") {
         "company_id" => $device["company_id"],
     ]);
     $travelMs = trace_scanner_timing()["travel_ms"];
-    $requests = array_map(static function (array $row) use ($travelMs): array {
+    $photoBeforePassageMs = trace_failure_photo_before_passage_ms();
+    $requests = array_map(static function (array $row) use ($travelMs, $photoBeforePassageMs): array {
         $sensorDetectedAtMs = $row["device_detected_at"] !== null
             ? trace_sql_datetime_to_epoch_ms((string) $row["device_detected_at"])
             : (int) $row["server_detected_at_epoch_ms"];
@@ -177,6 +193,8 @@ if ($action === "PENDING_IMAGES") {
             // leitor é disparado na passagem, então o intervalo começa nela.
             "image_valid_from_epoch_ms" => $eventAtMs > 0 ? $eventAtMs : null,
             "image_valid_until_epoch_ms" => $nextAtMs > 0 ? $nextAtMs : null,
+            // Quanto a foto de falha pode vir antes da passagem (só no modo PDV).
+            "photo_before_passage_tolerance_ms" => $photoBeforePassageMs,
         ];
     }, $statement->fetchAll(PDO::FETCH_ASSOC));
     json_response([
@@ -266,6 +284,9 @@ try {
         $timing->execute([(int) $capture["sensor_event_id"], (int) $capture["carregamento_id"], (int) $capture["equipment_id"]]);
         $passage = $timing->fetch(PDO::FETCH_ASSOC) ?: [];
         $from = (int) ($passage["event_at_epoch_ms"] ?? 0);
+        if ($from > 0) {
+            $from -= trace_failure_photo_before_passage_ms();
+        }
         // A foto de falha é tirada quando a saca termina de passar, e com sacas
         // próximas isso acontece depois da passagem seguinte. Vale qualquer foto
         // tirada depois desta passagem, até TRACE_FAILURE_PHOTO_MAX_DELAY_MS; a

@@ -121,8 +121,12 @@ export function matchFailurePhotoInOrder(capturedAt, requests, reserved = new Se
     if (request.status === "CAPTURADA" || request.image_sha256) return false;
     if (reserved.has(Number(request.id))) return false;
     const passagem = Number(request.passage_at_epoch_ms);
+    // Modo PDV: o servidor informa quanto a foto pode vir antes da passagem
+    // (diferença de relógio entre o Keyence e o registro do ERROR). Sem o
+    // campo (servidor antigo ou outro modo), a regra continua estrita.
+    const folga = Math.max(0, Number(request.photo_before_passage_tolerance_ms) || 0);
     return Number.isFinite(passagem) && passagem > 0
-      && Number(capturedAt) >= passagem
+      && Number(capturedAt) >= passagem - folga
       && Number(capturedAt) - passagem <= FAILURE_PHOTO_MAX_DELAY_MS;
   });
   const ordenar = (lista) => lista.slice().sort((a, b) =>
