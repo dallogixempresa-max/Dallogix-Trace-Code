@@ -446,7 +446,7 @@ final class ServicoSincronizacao
             }
             if ($batchUrl !== "") {
                 $result = $this->loteContemRelatorio($events)
-                    ? $this->entregarLotePorEvento($events, $remoteUrl, "", false)
+                    ? $this->entregarLoteSeparandoArquivos($events, $remoteUrl)
                     : $this->entregarLote($events, $remoteUrl);
                 $summary["sent"] += (int) ($result["sent"] ?? 0);
                 $summary["failed"] += (int) ($result["failed"] ?? 0);
@@ -760,13 +760,73 @@ final class ServicoSincronizacao
     private function loteContemRelatorio(array $events): bool
     {
         foreach ($events as $event) {
-            $payload = json_decode((string) ($event["payload"] ?? ""), true);
-            // A foto de falha também vai em requisição própria (enviarEventoRemoto).
-            if (is_array($payload) && in_array($payload["action"] ?? "", ["RELATORIO_AUDITORIA_PUBLICADO", "KEYENCE_IMAGEM_EVIDENCIA_RECEBIDA"], true)) {
+            if ($this->eventoEnviaArquivo($event)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * PDF do romaneio e foto de falha vão em requisição própria
+     * (enviarEventoRemoto). Os demais eventos do lote seguem juntos em um único
+     * POST, na mesma ordem da reserva, para a leitura e a contagem não
+     * esperarem dezenas de requisições quando há foto no lote.
+     *
+     * @param list<array<string,mixed>> $events
+     * @return array{processed:bool,status:string,id:int,sent:int,failed:int,error?:string|null}
+     */
+    private function entregarLoteSeparandoArquivos(array $events, string $remoteUrl): array
+    {
+        $sent = 0;
+        $failed = 0;
+        $errors = [];
+        $segment = [];
+        $flush = function () use (&$segment, &$sent, &$failed, &$errors, $remoteUrl): void {
+            if ($segment === []) {
+                return;
+            }
+            $result = $this->entregarLote($segment, $remoteUrl);
+            $sent += (int) ($result["sent"] ?? 0);
+            $failed += (int) ($result["failed"] ?? 0);
+            if (($result["error"] ?? null) !== null) {
+                $errors[] = (string) $result["error"];
+            }
+            $segment = [];
+        };
+        foreach ($events as $event) {
+            if (!$this->eventoEnviaArquivo($event)) {
+                $segment[] = $event;
+                continue;
+            }
+            $flush();
+            $result = $this->entregarEvento($event, $remoteUrl);
+            if (($result["status"] ?? "") === "ENVIADO") {
+                $sent++;
+            } else {
+                $failed++;
+                if (($result["error"] ?? null) !== null) {
+                    $errors[] = (string) $result["error"];
+                }
+            }
+        }
+        $flush();
+        return [
+            "processed" => $failed === 0,
+            "status" => $failed === 0 ? "ENVIADO" : "ERRO",
+            "id" => (int) ($events[0]["id"] ?? 0),
+            "sent" => $sent,
+            "failed" => $failed,
+            "error" => $errors === [] ? null : $errors[0],
+        ];
+    }
+
+    /** @param array<string,mixed> $event */
+    private function eventoEnviaArquivo(array $event): bool
+    {
+        $payload = json_decode((string) ($event["payload"] ?? ""), true);
+        return is_array($payload)
+            && in_array($payload["action"] ?? "", ["RELATORIO_AUDITORIA_PUBLICADO", "KEYENCE_IMAGEM_EVIDENCIA_RECEBIDA"], true);
     }
 
     /** @param array<string,mixed> $event */

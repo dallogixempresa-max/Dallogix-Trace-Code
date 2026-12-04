@@ -155,6 +155,39 @@ try {
     $send->invoke($service, $queued, "https://central.test/api/sincronizacao/sincronizacao_eventos.php");
     verificar(count($calls) === 1 && in_array("Content-Type: application/json", $calls[0]["headers"], true),
         "Sem o arquivo no PC o evento segue como JSON.");
+
+    // Lote com foto de falha: só a foto vai sozinha; os demais seguem em um
+    // único POST, na ordem da reserva (antes cada evento ia em uma requisição).
+    $registerFunction = method_exists($pdo, "createFunction") ? [$pdo, "createFunction"] : [$pdo, "sqliteCreateFunction"];
+    $registerFunction("NOW", static fn (...$args): string => date("Y-m-d H:i:s"));
+    $pdo->exec("ALTER TABLE logs_auditoria ADD COLUMN delivered_at TEXT");
+    $pdo->exec("CREATE TABLE fila_sincronizacao (id INTEGER PRIMARY KEY, company_id INTEGER, status TEXT, last_error TEXT, processing_started_at TEXT)");
+    $lot = [];
+    foreach ([11 => "ALERTA_FIM_CARGA", 12 => "ALERTA_FIM_CARGA", 13 => "KEYENCE_IMAGEM_EVIDENCIA_RECEBIDA", 14 => "ALERTA_FIM_CARGA"] as $queueId => $action) {
+        $pdo->exec("INSERT INTO fila_sincronizacao VALUES ({$queueId}, {$companyId}, 'PROCESSANDO', NULL, NULL)");
+        $lot[] = $action === "KEYENCE_IMAGEM_EVIDENCIA_RECEBIDA"
+            ? ["id" => $queueId] + $queued
+            : ["id" => $queueId, "company_id" => $companyId, "event_uuid" => sprintf("ffffffff-0000-4000-8000-%012d", $queueId),
+                "aggregate_type" => "carregamento", "aggregate_id" => 12,
+                "payload" => json_encode(["action" => $action, "entity_type" => "carregamento", "entity_id" => 12, "data" => ["message" => "faltam 2 sacas"]])];
+    }
+    $calls = [];
+    $responses = [$ok, $ok, $ok];
+    $split = (new ReflectionClass($service))->getMethod("entregarLoteSeparandoArquivos");
+    $lotResult = $split->invoke($service, $lot, "https://central.test/api/sincronizacao/sincronizacao_eventos.php");
+    $sentUuids = array_map(static function (array $call): array {
+        $decoded = json_decode($call["body"], true);
+        return isset($decoded["events"]) ? array_column($decoded["events"], "event_uuid") : [$decoded["event_uuid"] ?? ""];
+    }, $calls);
+    verificar(count($calls) === 3 && $lotResult["sent"] === 4 && $lotResult["failed"] === 0,
+        "Foto no lote não faz cada leitura ir em uma requisição própria.");
+    verificar($sentUuids === [
+        ["ffffffff-0000-4000-8000-000000000011", "ffffffff-0000-4000-8000-000000000012"],
+        ["ffffffff-0000-4000-8000-000000000001"],
+        ["ffffffff-0000-4000-8000-000000000014"],
+    ], "A ordem da reserva é mantida entre o lote e a foto.");
+    verificar((int) $pdo->query("SELECT COUNT(*) FROM fila_sincronizacao WHERE status = 'ENVIADO'")->fetchColumn() === 4,
+        "Todos os eventos do lote ficam ENVIADO.");
 } finally {
     $cleanup();
 }
