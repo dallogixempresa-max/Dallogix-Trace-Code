@@ -6,6 +6,8 @@ define("TRACE_SKIP_SESSION", true);
 
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
 require_once __DIR__ . "/../../src/Aplicacao/DetalhesHeartbeatInstalacao.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioConfirmacaoFilaCentral.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioLogsErrosPcIndustrial.php";
 
 if (trace_e_instalacao_local()) {
     responder_json(["error" => "Endpoint disponível somente no servidor central."], 403);
@@ -17,22 +19,10 @@ $pdo = obter_conexao_banco();
 $companyId = (int) $company["id"];
 $installationId = (int) $company["installation_id"];
 $equipmentId = (int) $company["equipment_id"];
-$snapshotQueueCursor = static function (PDO $connection, int $companyId): int {
-    $statement = $connection->prepare(
-        "SELECT COALESCE(MAX(q.id), 0)
-         FROM fila_sincronizacao q
-         WHERE q.company_id = :company_id
-           AND q.status IN ('PENDENTE', 'ERRO')
-           AND NOT EXISTS (
-             SELECT 1 FROM fila_sincronizacao processing
-             WHERE processing.company_id = q.company_id
-               AND processing.status = 'PROCESSANDO'
-               AND processing.id <= q.id
-           )",
-    );
-    $statement->execute(["company_id" => $companyId]);
-    return (int) $statement->fetchColumn();
-};
+// [filas-logs] Confirmação da fila Central→PC por PC (ver RepositorioConfirmacaoFilaCentral).
+$queueConfirmation = new App\Persistencia\RepositorioConfirmacaoFilaCentral($pdo);
+$snapshotQueueCursor = static fn (PDO $connection, int $companyId): int => $queueConfirmation->cursor($companyId);
+// [/filas-logs]
 
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
     $payload = ler_json_da_requisicao();
@@ -62,6 +52,15 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     ];
                 }
             }
+            // [filas-logs] Resumo da fila do próprio PC (pendentes, erros, fila
+            // morta, último erro). Opcional: PC antigo não envia.
+            $localQueue = App\Persistencia\RepositorioLogsErrosPcIndustrial::normalizarResumoFila(
+                $industrialPc["sync"] ?? null,
+            );
+            if ($localQueue !== null) {
+                $pcDetails["local_queue"] = $localQueue;
+            }
+            // [/filas-logs]
             $pcUpsert = $pdo->prepare(
                 "UPDATE instalacoes_industriais
                  SET status = :status, last_seen_at = NOW(3), details = :details
@@ -158,45 +157,42 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     $deliveredQueueId = filter_var($payload["delivered_queue_id"] ?? null, FILTER_VALIDATE_INT);
     $deliveredEvents = 0;
     if ($deliveredQueueId !== false && $deliveredQueueId !== null && (int) $deliveredQueueId > 0) {
-        $acknowledgedThrough = min((int) $deliveredQueueId, $snapshotQueueCursor($pdo, $companyId));
-        if ($acknowledgedThrough > 0) {
-            $acknowledgeInstallation = $pdo->prepare(
-                "UPDATE instalacoes_industriais
-                 SET last_delivered_queue_id = GREATEST(last_delivered_queue_id, :queue_id)
-                 WHERE id = :installation_id AND company_id = :company_id
-                   AND equipment_id = :equipment_id AND sync_token_hash IS NOT NULL",
+        // [filas-logs] Confirmação por PC: bloqueado, arquivado ou parado não segura a fila.
+        $deliveredEvents = $queueConfirmation->confirmar($companyId, $installationId, $equipmentId, (int) $deliveredQueueId);
+    }
+    // [filas-logs] Logs de erro do PC (opcional: PC antigo não envia o campo).
+    $errorLogsResult = null;
+    if (is_array($payload["error_logs"] ?? null)) {
+        try {
+            $errorLogsResult = (new App\Persistencia\RepositorioLogsErrosPcIndustrial($pdo))->receber(
+                [
+                    "company_id" => $companyId,
+                    "installation_id" => $installationId,
+                    "installation_name" => (string) ($company["installation_name"] ?? ""),
+                    "equipment_id" => $equipmentId,
+                ],
+                (int) (filter_var($payload["error_logs_after"] ?? 0, FILTER_VALIDATE_INT) ?: 0),
+                $payload["error_logs"],
             );
-            $acknowledgeInstallation->execute([
-                "queue_id" => $acknowledgedThrough,
-                "installation_id" => $installationId,
+        } catch (Throwable $exception) {
+            // Falha ao guardar logs não pode derrubar o heartbeat nem a confirmação da fila.
+            registrar_log_erro($exception, "sincronizacao.logs_pc", [
                 "company_id" => $companyId,
-                "equipment_id" => $equipmentId,
+                "contexto" => [
+                    "installation_id" => $installationId,
+                    "installation_name" => (string) ($company["installation_name"] ?? ""),
+                    "equipment_id" => $equipmentId,
+                ],
             ]);
-            $markDelivered = $pdo->prepare(
-                "UPDATE fila_sincronizacao q
-                 JOIN (
-                   SELECT company_id, MIN(last_delivered_queue_id) AS acknowledged_through
-                   FROM instalacoes_industriais
-                   WHERE company_id = :installation_company_id
-                     AND sync_token_hash IS NOT NULL AND equipment_id IS NOT NULL
-                   GROUP BY company_id
-                 ) acknowledged ON acknowledged.company_id = q.company_id
-                   AND q.id <= acknowledged.acknowledged_through
-                 SET q.status = 'ENVIADO', q.last_error = NULL, q.processing_started_at = NULL
-                 WHERE q.company_id = :queue_company_id
-                   AND q.status IN ('PENDENTE', 'ERRO')",
-            );
-            $markDelivered->execute([
-                "installation_company_id" => $companyId,
-                "queue_company_id" => $companyId,
-            ]);
-            $deliveredEvents = $markDelivered->rowCount();
         }
     }
+    // [/filas-logs]
     responder_json(["data" => [
         "received" => $received,
         "industrial_pc_received" => $industrialPcReceived,
         "delivered_events" => $deliveredEvents,
+        "error_logs_received" => $errorLogsResult["accepted"] ?? 0,
+        "error_logs_dropped" => $errorLogsResult["dropped"] ?? 0,
     ]]);
 }
 
@@ -420,6 +416,11 @@ $commandStatement = $pdo->prepare(
 );
 $commandStatement->execute(["company_id" => $companyId, "equipment_id" => $equipmentId]);
 
+// [filas-logs] Até qual log de erro deste PC o Central já guardou. Campo
+// opcional: sem ele (Central antigo) o PC não envia logs.
+$errorLogCursor = (new App\Persistencia\RepositorioLogsErrosPcIndustrial($pdo))->cursor($companyId, $installationId);
+// [/filas-logs]
+
 responder_json([
     "data" => [
         "empresa" => [
@@ -442,6 +443,7 @@ responder_json([
         "carregamentos_ativos" => $carregamentos,
         "comandos" => $commandStatement->fetchAll(),
         "sync_cursor" => $syncCursorValue,
+        ...($errorLogCursor === null ? [] : ["error_log_cursor" => $errorLogCursor]),
         "sent_at" => date("c"),
     ],
 ]);
