@@ -207,7 +207,7 @@ final class RepositorioPayloadSincronizacao
     private function buscarProduto(int $companyId, int $productId): ?array
     {
         $statement = $this->connection->prepare(
-            "SELECT p.code, p.name, p.category, p.active,
+            "SELECT p.code, p.name, p.category, p.active, p.remote_product_id,
                     COALESCE((SELECT cp.barcode FROM codigos_produtos cp
                               WHERE cp.product_id = p.id AND cp.company_id = p.company_id
                               ORDER BY cp.id LIMIT 1), '') AS barcode
@@ -218,14 +218,25 @@ final class RepositorioPayloadSincronizacao
         if (!$product) {
             return null;
         }
+        // Lista completa de códigos: o Central substitui os do produto editado
+        // e o código trocado no PC deixa de valer em todas as Dalas.
+        $barcodes = $this->connection->prepare(
+            "SELECT barcode FROM codigos_produtos
+             WHERE product_id = :id AND company_id = :company_id ORDER BY id",
+        );
+        $barcodes->execute(["id" => $productId, "company_id" => $companyId]);
 
         return [
             "remote_product_id" => $productId,
+            // Id do produto no Central (vínculo do instantâneo): o Central
+            // atualiza o mesmo produto mesmo quando o SKU muda no PC.
+            "central_product_id" => $product["remote_product_id"] === null ? null : (int) $product["remote_product_id"],
             "code" => $product["code"],
             "name" => $product["name"],
             "category" => $product["category"],
             "active" => (int) $product["active"],
             "barcode" => $product["barcode"],
+            "barcodes" => array_map("strval", $barcodes->fetchAll(PDO::FETCH_COLUMN)),
         ];
     }
 

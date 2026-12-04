@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
+require_once __DIR__ . "/../../src/Persistencia/RegrasCatalogoProdutos.php";
+
+use App\Persistencia\RegrasCatalogoProdutos;
 
 $usuarioAtor = exigir_sessao_usuario();
 if ($usuarioAtor["company_id"] === null) {
@@ -135,31 +138,27 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             422,
         );
     }
+    // O Central recusa SKU fora deste formato; recusar aqui deixa o erro
+    // visível na origem em vez de prender o produto na fila de sincronização.
+    if ($code !== "" && !RegrasCatalogoProdutos::codigoValido($code)) {
+        json_response(["error" => RegrasCatalogoProdutos::ERRO_CODIGO_INVALIDO], 422);
+    }
     try {
         $pdo->beginTransaction();
-        // SKU opcional: quando vazio, gera um código único a partir do id.
-        $temporaryCode =
-            $code !== "" ? $code : "TMP-" . bin2hex(random_bytes(8));
+        // SKU opcional: quando vazio, gera um código único entre PCs e Central.
+        if ($code === "") {
+            $code = RegrasCatalogoProdutos::gerarCodigoAutomatico();
+        }
         $insert = $pdo->prepare(
             "INSERT INTO produtos (company_id, code, name, category) VALUES (:company_id, :code, :name, :category)",
         );
         $insert->execute([
             "company_id" => $usuarioAtor["company_id"],
-            "code" => $temporaryCode,
+            "code" => $code,
             "name" => $name,
             "category" => $category !== "" ? $category : null,
         ]);
         $productId = (int) $pdo->lastInsertId();
-        if ($code === "") {
-            $finalize = $pdo->prepare(
-                "UPDATE produtos SET code = :code WHERE id = :id",
-            );
-            $finalize->execute([
-                "code" => "SKU" . $productId,
-                "id" => $productId,
-            ]);
-            $code = "SKU" . $productId;
-        }
         $syncBarcode($pdo, (int) $usuarioAtor["company_id"], $productId, $barcode);
         record_operational_event(
             $pdo,
@@ -211,14 +210,18 @@ if ($_SERVER["REQUEST_METHOD"] === "PUT") {
         json_response(["error" => "Produto não informado."], 422);
     }
     $find = $pdo->prepare(
-        "SELECT id FROM produtos WHERE id = :id AND company_id = :company_id LIMIT 1",
+        "SELECT id, code FROM produtos WHERE id = :id AND company_id = :company_id LIMIT 1",
     );
     $find->execute(["id" => $productId, "company_id" => $usuarioAtor["company_id"]]);
-    if (!$find->fetch()) {
+    $productBeforeUpdate = $find->fetch();
+    if (!$productBeforeUpdate) {
         json_response(["error" => "Produto não encontrado."], 404);
     }
     $name = trim((string) ($payload["name"] ?? ""));
     $code = trim((string) ($payload["code"] ?? ($payload["sku"] ?? "")));
+    if ($code !== "" && !RegrasCatalogoProdutos::codigoValido($code)) {
+        json_response(["error" => RegrasCatalogoProdutos::ERRO_CODIGO_INVALIDO], 422);
+    }
     $category = trim((string) ($payload["category"] ?? ""));
     $active = array_key_exists("active", $payload)
         ? (int) (bool) $payload["active"]
@@ -250,7 +253,11 @@ if ($_SERVER["REQUEST_METHOD"] === "PUT") {
             "PRODUTO_ATUALIZADO",
             "produto",
             $productId,
-            ["name" => $name],
+            // previous_code: o Central acha o mesmo produto quando o SKU muda
+            // antes de o PC conhecer o id dele no Central.
+            $code !== "" && $code !== (string) $productBeforeUpdate["code"]
+                ? ["name" => $name, "previous_code" => (string) $productBeforeUpdate["code"]]
+                : ["name" => $name],
         );
         $pdo->commit();
     } catch (PDOException $exception) {
@@ -288,6 +295,7 @@ if ($_SERVER["REQUEST_METHOD"] === "DELETE") {
     }
     $find = $pdo->prepare(
         "SELECT p.id, p.code, p.name, p.category, p.active, p.remote_product_id,
+                p.central_romaneio_ativo,
                 COALESCE((SELECT cp.barcode FROM codigos_produtos cp
                           WHERE cp.company_id = p.company_id AND cp.product_id = p.id
                           ORDER BY cp.id LIMIT 1), '') AS barcode
@@ -298,6 +306,15 @@ if ($_SERVER["REQUEST_METHOD"] === "DELETE") {
     $productBeforeDelete = $find->fetch();
     if (!$productBeforeDelete) {
         json_response(["error" => "Produto não encontrado."], 404);
+    }
+    // Mesma regra do Central: produto em romaneio ativo não pode ser excluído.
+    // No PC, central_romaneio_ativo traz do instantâneo os romaneios de outras
+    // Dalas, que o PC não tem localmente.
+    if (
+        (int) ($productBeforeDelete["central_romaneio_ativo"] ?? 0) === 1
+        || RegrasCatalogoProdutos::possuiRomaneioAtivo($pdo, (int) $usuarioAtor["company_id"], $productId)
+    ) {
+        json_response(["error" => RegrasCatalogoProdutos::ERRO_ROMANEIO_ATIVO], 409);
     }
     try {
         $pdo->beginTransaction();

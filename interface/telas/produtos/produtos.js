@@ -22,7 +22,7 @@ const products = search
 <form id="product-form" data-editing="${editing ? editing.id : ""}"><div class="grid four">
 <label>Nome <b class="required">*</b><input name="name" required value="${editing ? esc(editing.name) : ""}" /><small>Nome comercial do produto.</small></label>
 <label>Código de Barras <b class="required">*</b><input name="barcode" required value="${editing ? esc((editing.barcodes || "").split(",")[0]) : ""}" /><small>Exemplo: 7898250782592.</small></label>
-<label>SKU<input name="code" value="${editing ? esc(editing.code || "") : ""}" /><small>Opcional; gerado automaticamente se ficar vazio.</small></label>
+<label>SKU<input name="code" maxlength="80" value="${editing ? esc(editing.code || "") : ""}" /><small>Opcional; gerado automaticamente se ficar vazio. Use letras, números, espaço e . , / _ -</small></label>
 <label>Categoria<input name="category" value="${editing ? esc(editing.category || "") : ""}" /><small>Opcional.</small></label>
 </div><p class="form-feedback" data-form-feedback role="status" aria-live="polite" hidden></p><div class="actions${editing ? " product-edit-actions" : ""}">${button("Salvar", "submit-product", editing ? "secondary" : "primary")}${editing ? button(Number(editing.active) ? "Desativar produto" : "Ativar produto", "toggle-product-active", "secondary", `data-id="${editing.id}" data-active="${Number(editing.active) ? "1" : "0"}"`) : ""}${editing ? button("Excluir produto", "delete-product-edit", "danger", `data-id="${editing.id}" data-name="${esc(editing.name)}"`) : ""}${button("Cancelar", "cancel-product", "ghost")}</div></form></section><br>`
     : "";

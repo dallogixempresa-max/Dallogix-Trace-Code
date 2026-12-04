@@ -405,6 +405,29 @@ foreach ($productStatement->fetchAll() as $productRow) {
         $productsById[$productId]["barcodes"][] = $barcode;
     }
 }
+// [produtos] Produto em romaneio ativo de qualquer Dala: o PC recusa a
+// exclusão como o Central, mesmo sem ter o romaneio da outra Dala.
+// Campo opcional: o PC antigo o ignora.
+$activeManifestProductsStatement = $pdo->prepare(
+    "SELECT DISTINCT ri.product_id
+     FROM romaneio_itens ri
+     JOIN romaneios r ON r.id = ri.romaneio_id AND r.company_id = :company_id
+     WHERE r.status NOT IN ('FINALIZADO', 'CANCELADO')
+        OR EXISTS (
+            SELECT 1 FROM carregamentos c
+            WHERE c.company_id = r.company_id AND c.romaneio_id = r.id
+              AND c.state IN ('PREPARANDO', 'CARREGANDO', 'PAUSADO', 'FINALIZANDO', 'EMERGENCIA')
+        )",
+);
+$activeManifestProductsStatement->execute(["company_id" => $companyId]);
+foreach ($productsById as $productId => $product) {
+    $productsById[$productId]["em_romaneio_ativo"] = false;
+}
+foreach ($activeManifestProductsStatement->fetchAll(PDO::FETCH_COLUMN) as $activeProductId) {
+    if (isset($productsById[(int) $activeProductId])) {
+        $productsById[(int) $activeProductId]["em_romaneio_ativo"] = true;
+    }
+}
 $produtos = array_values($productsById);
 
 $commandStatement = $pdo->prepare(
