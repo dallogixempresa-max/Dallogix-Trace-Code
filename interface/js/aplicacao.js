@@ -412,7 +412,14 @@ const conectividadeLocal = createLocalConnectivityController({
   api,
   getCurrentPage: () => currentPage,
   getInstallationMode: () => currentInstallationMode,
-  setInstallationMode: (mode) => { currentInstallationMode = mode; },
+  setInstallationMode: (mode) => {
+    currentInstallationMode = mode;
+    // Modo confirmado pelo servidor (installation_mode do health): a tela de
+    // usuários decide por ele quais perfis oferece.
+    const previousMode = store.state.installationMode;
+    store.state.installationMode = mode;
+    if (previousMode !== mode && currentPage === "users") render();
+  },
   refreshWorkView: () => refreshWorkLiveView(),
   refreshSettingsView: () => refreshSettingsStatusView(),
   render: () => render(),

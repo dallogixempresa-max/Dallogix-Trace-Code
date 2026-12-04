@@ -19,6 +19,7 @@ require_once __DIR__ . "/../../src/Persistencia/RepositorioDalasEventos.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioProdutosEventos.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioRomaneiosEventos.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioStatusDispositivosEventos.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioUsuariosSincronizacao.php";
 
 use App\Aplicacao\InicializadorAcoesDala;
 use App\Aplicacao\ValidadorCodigoBarras;
@@ -32,6 +33,7 @@ use App\Persistencia\RepositorioItensRomaneioSincronizacao;
 use App\Persistencia\RepositorioProdutosEventos;
 use App\Persistencia\RepositorioRomaneiosEventos;
 use App\Persistencia\RepositorioStatusDispositivosEventos;
+use App\Persistencia\RepositorioUsuariosSincronizacao;
 
 if (trace_e_instalacao_local()) {
     responder_json(["error" => "Endpoint disponível somente no servidor central."], 403);
@@ -57,6 +59,7 @@ $dalaEventsRepository = new RepositorioDalasEventos($pdo);
 $productEventsRepository = new RepositorioProdutosEventos($pdo);
 $manifestEventsRepository = new RepositorioRomaneiosEventos($pdo, $installationId);
 $deviceStatusEventsRepository = new RepositorioStatusDispositivosEventos($pdo);
+$userSyncRepository = new RepositorioUsuariosSincronizacao($pdo);
 $loadingPreparationService = new ServicoPreparacaoCarregamentoSincronizado(
     $loadingEventsRepository,
     $dalaEventsRepository,
@@ -452,54 +455,40 @@ try {
             }
         }
 
-        if (in_array($action, ["USUARIO_CRIADO", "USUARIO_ATUALIZADO"], true)) {
-            // Login criado/alterado no PC passa a valer no Central (mesmo e-mail,
-            // mesmo hash de senha). Só perfis da empresa; nunca mexe em login de
-            // outra empresa nem no administrador da plataforma.
-            $userEmail = strtolower(trim((string) ($data["email"] ?? "")));
-            $userRole = strtoupper(trim((string) ($data["role"] ?? "")));
-            $userHash = (string) ($data["password_hash"] ?? "");
-            $userName = trim((string) ($data["name"] ?? ""));
-            if (filter_var($userEmail, FILTER_VALIDATE_EMAIL)
-                && in_array($userRole, ["ADMIN_EMPRESA", "USUARIO"], true)
-                && preg_match('/^\$2[aby]\$\d{2}\$[.\/A-Za-z0-9]{53}$/', $userHash) === 1) {
-                $findUser = $pdo->prepare("SELECT id, company_id FROM usuarios WHERE email = :email LIMIT 1 FOR UPDATE");
-                $findUser->execute(["email" => $userEmail]);
-                $existingUser = $findUser->fetch(PDO::FETCH_ASSOC);
-                $userActive = filter_var($data["active"] ?? true, FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
-                $mustChange = filter_var($data["must_change_password"] ?? false, FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
-                if ($existingUser === false) {
-                    $pdo->prepare(
-                        "INSERT INTO usuarios (company_id, name, email, password_hash, role, active, must_change_password)
-                         VALUES (:company_id, :name, :email, :password_hash, :role, :active, :must_change)",
-                    )->execute([
-                        "company_id" => $companyId,
-                        "name" => $userName !== "" ? $userName : $userEmail,
-                        "email" => $userEmail,
-                        "password_hash" => $userHash,
-                        "role" => $userRole,
-                        "active" => $userActive,
-                        "must_change" => $mustChange,
-                    ]);
-                    $entityId = (int) $pdo->lastInsertId();
-                } elseif ((int) ($existingUser["company_id"] ?? 0) === $companyId) {
-                    $pdo->prepare(
-                        "UPDATE usuarios SET name = :name, role = :role, active = :active,
-                             password_hash = :password_hash, must_change_password = :must_change
-                         WHERE id = :id AND company_id = :company_id",
-                    )->execute([
-                        "name" => $userName !== "" ? $userName : $userEmail,
-                        "role" => $userRole,
-                        "active" => $userActive,
-                        "password_hash" => $userHash,
-                        "must_change" => $mustChange,
-                        "id" => (int) $existingUser["id"],
-                        "company_id" => $companyId,
-                    ]);
-                    $entityId = (int) $existingUser["id"];
-                }
+        // --- Usuários (PC -> Central) -------------------------------------
+        if (in_array($action, ["USUARIO_CRIADO", "USUARIO_ATUALIZADO", "SENHA_ATUALIZADA"], true)) {
+            // CRIADO nunca altera conta existente; ATUALIZADO/SENHA só em conta
+            // ligada a este PC, só nos campos alterados e só a partir da versão
+            // atual. Nunca administrador nem outra empresa. Payload de PC
+            // antigo (sem e-mail/hash/versão) é aceito sem aplicar nada.
+            $userSync = $userSyncRepository->aplicarEventoDoPc(
+                $companyId,
+                $installationId,
+                $action,
+                $data,
+                (int) ($event["aggregate_id"] ?? 0),
+                $replay,
+            );
+            if ($userSync["entity_id"] > 0) {
+                $entityId = $userSync["entity_id"];
+            }
+            if ($userSync["mapping"] !== null) {
+                $mappings[] = array_merge([
+                    "event_uuid" => $eventUuid,
+                    "aggregate_type" => $entityType,
+                    "aggregate_id" => (int) ($event["aggregate_id"] ?? 0),
+                ], $userSync["mapping"]);
+            }
+            $event["sync_result"] = $userSync["resultado"];
+            if (str_starts_with($userSync["resultado"], "conflito") || str_starts_with($userSync["resultado"], "recusado")) {
+                error_log("Dallogix Trace [sincronizacao.usuarios]: evento {$eventUuid} {$action} {$userSync["resultado"]}.");
+            }
+            if (is_array($event["payload"]["data"] ?? null) && array_key_exists("password_hash", $event["payload"]["data"])) {
+                // A auditoria não guarda o hash da senha.
+                $event["payload"]["data"]["password_hash"] = "[redigido]";
             }
         }
+        // --- fim Usuários ---------------------------------------------------
 
         if (in_array($action, ["REMOCAO_UNIDADE_E_PARADA_FISICA_CONFIRMADAS", "PARADA_FISICA_META_PRODUTO_CONFIRMADA", "PARADA_FISICA_META_ROMANEIO_CONFIRMADA"], true)) {
             $sourceLoadingId = (int) ($data["carregamento_id"] ?? $entityId);

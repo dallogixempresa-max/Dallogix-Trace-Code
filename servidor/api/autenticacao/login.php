@@ -5,8 +5,10 @@ declare(strict_types=1);
 define("TRACE_START_SESSION", true);
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
 require_once __DIR__ . "/../../src/Aplicacao/AutenticadorContaEmpresaLocal.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioUsuariosSincronizacao.php";
 
 use App\Aplicacao\AutenticadorContaEmpresaLocal;
+use App\Persistencia\RepositorioUsuariosSincronizacao;
 
 exigir_metodo_http(["POST"]);
 
@@ -61,20 +63,39 @@ $hashComparacao = is_array($usuario)
 $senhaValida = password_verify($password, $hashComparacao);
 
 $identidadeCentral = is_array($usuario) && $usuario["remote_user_id"] !== null;
+// Login de empresa criado no PC também consulta o Central quando ele responde:
+// se o Central já o conhece, o PC grava o vínculo e passa a obedecer ao Central.
+$contaEmpresa = is_array($usuario) && $usuario["company_id"] !== null;
 $usuarioAutenticadoCentralmente = false;
 if (
     trace_e_instalacao_local() &&
-    ($identidadeCentral || !$usuario || !(bool) $usuario["active"] || !$senhaValida)
+    ($identidadeCentral || $contaEmpresa || !$usuario || !(bool) $usuario["active"] || !$senhaValida)
 ) {
     $autenticadorCentral = new AutenticadorContaEmpresaLocal();
     $autenticacaoCentral = $autenticadorCentral->autenticar($pdo, $email, $password);
 
     if (($autenticacaoCentral["status"] ?? "") === "authenticated") {
         exigir_instalacao_local_ativa($pdo, (int) $autenticacaoCentral["company_id"]);
-        $usuario = $autenticadorCentral->provisionar($pdo, $autenticacaoCentral, $password);
-        $senhaValida = is_array($usuario);
-        $usuarioAutenticadoCentralmente = $senhaValida;
-    } elseif (($autenticacaoCentral["status"] ?? "") === "rejected") {
+        $usuarioProvisionado = $autenticadorCentral->provisionar($pdo, $autenticacaoCentral, $password);
+        if (is_array($usuarioProvisionado) || $identidadeCentral || !$contaEmpresa || !$senhaValida) {
+            $usuario = $usuarioProvisionado;
+            $senhaValida = is_array($usuario);
+            $usuarioAutenticadoCentralmente = $senhaValida;
+        }
+    } elseif (
+        ($autenticacaoCentral["status"] ?? "") === "rejected"
+        && !(
+            // Login local válido que o Central ainda não conhece (criado no PC,
+            // ainda sem vínculo) ou com troca de senha/perfil ainda na fila de
+            // envio: vale o PC até o Central receber a mudança.
+            is_array($usuario) && (bool) $usuario["active"] && $senhaValida
+            && (
+                !$identidadeCentral
+                || ((int) ($autenticacaoCentral["http_status"] ?? 401) === 401
+                    && (new RepositorioUsuariosSincronizacao($pdo))->temEventoPendente((int) $usuario["id"]))
+            )
+        )
+    ) {
         $statusRemoto = (int) ($autenticacaoCentral["http_status"] ?? 401);
         $statusResposta = in_array($statusRemoto, [402, 429], true) ? $statusRemoto : 401;
         $mensagem = $statusResposta === 401
@@ -137,4 +158,7 @@ responder_json([
     "user" => $session["user"],
     "csrf_token" => gerar_token_csrf(),
     "password_change_required" => false,
+    // Versão de acesso da conta: o PC grava a do Central ao provisionar o login
+    // para não tratar a própria senha recém-autenticada como troca pendente.
+    "auth_version" => (int) $usuario["auth_version"],
 ]);

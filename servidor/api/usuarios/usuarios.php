@@ -42,6 +42,12 @@ $resolverIdEmpresa = static function (array $entrada) use ($usuarioAtor, $eAdmin
 
 $pdo = obter_conexao_banco();
 $ator = $usuarioAtor;
+// O administrador da empresa gerencia também outros administradores da
+// própria empresa, mas só no Central: o PC nunca cria nem altera administrador
+// (o Central recusaria a sincronização). ADMIN_DALLOGIX nunca é gerenciável aqui.
+$perfisGerenciaveis = $eAdministradorPlataforma || !trace_e_instalacao_local()
+    ? ["ADMIN_EMPRESA", "SUPERVISOR", "USUARIO"]
+    : ["SUPERVISOR", "USUARIO"];
 $exigirEmpresaAtiva = static function (int $empresaId) use ($pdo): array {
     $empresaExiste = $pdo->prepare(
         "SELECT id, login_domain, archived_at FROM empresas WHERE id = :id LIMIT 1",
@@ -91,9 +97,7 @@ if ($_SERVER["REQUEST_METHOD"] === "PUT") {
     );
     $senha = (string) ($payload["password"] ?? "");
 
-    $perfisPermitidos = $eAdministradorPlataforma
-        ? ["ADMIN_EMPRESA", "SUPERVISOR", "USUARIO"]
-        : ["SUPERVISOR", "USUARIO"];
+    $perfisPermitidos = $perfisGerenciaveis;
 
     if (
         !$id ||
@@ -112,23 +116,31 @@ if ($_SERVER["REQUEST_METHOD"] === "PUT") {
     }
 
     $usuarioAlvo = $pdo->prepare(
-        "SELECT id, role, active FROM usuarios WHERE id = :id AND company_id = :company_id LIMIT 1",
+        "SELECT id, name, role, active, remote_auth_version FROM usuarios WHERE id = :id AND company_id = :company_id LIMIT 1",
     );
     $usuarioAlvo->execute(["id" => $id, "company_id" => $empresaId]);
     $usuarioExistente = $usuarioAlvo->fetch();
     if (!$usuarioExistente) {
         json_response(["error" => "Login não encontrado para esta empresa."], 404);
     }
-    if (!$eAdministradorPlataforma && !in_array($usuarioExistente["role"], ["SUPERVISOR", "USUARIO"], true)) {
-        json_response(["error" => "Somente o Master pode alterar contas administrativas."], 403);
+    if (!$eAdministradorPlataforma && !in_array($usuarioExistente["role"], $perfisGerenciaveis, true)) {
+        json_response(["error" => "Contas administrativas só podem ser alteradas no Central."], 403);
     }
 
     if ((int) $id === (int) $ator["id"] && (!$ativo || $perfil !== $usuarioExistente["role"])) {
         json_response(["error" => "Você não pode desativar o próprio acesso."], 409);
     }
 
+    $perfilAlterado = $perfil !== (string) $usuarioExistente["role"];
+    $ativoAlterado = ($ativo ? 1 : 0) !== (int) $usuarioExistente["active"];
+    $credencialAlterada = $perfilAlterado || $ativoAlterado || $senha !== "";
     $sql = "UPDATE usuarios SET name = :name, role = :role, active = :active,
         auth_version = auth_version + 1";
+    if ($credencialAlterada) {
+        // No PC: o Central vai incrementar auth_version ao aplicar esta edição.
+        // A próxima edição na fila já parte dessa versão.
+        $sql .= ", remote_auth_version = remote_auth_version + 1";
+    }
     $params = [
         "name" => $nome,
         "role" => $perfil,
@@ -153,9 +165,18 @@ if ($_SERVER["REQUEST_METHOD"] === "PUT") {
             (int) $id,
             [
                 "company_id" => $empresaId,
+                "name" => $nome,
                 "role" => $perfil,
                 "active" => $ativo ? 1 : 0,
                 "password_reset" => $senha !== "",
+                // Só os campos realmente alterados valem no Central, a partir
+                // da versão do Central que este PC conhecia.
+                "name_changed" => $nome !== (string) $usuarioExistente["name"],
+                "role_changed" => $perfilAlterado,
+                "active_changed" => $ativoAlterado,
+                "base_auth_version" => $usuarioExistente["remote_auth_version"] === null
+                    ? null
+                    : (int) $usuarioExistente["remote_auth_version"],
             ],
         );
         $pdo->commit();
@@ -181,9 +202,7 @@ $emailPrefix = strtolower(trim((string) ($payload["email_prefix"] ?? "")));
 $senha = (string) ($payload["password"] ?? "");
 $perfil = strtoupper(trim((string) ($payload["role"] ?? "")));
 
-$perfisPermitidos = $eAdministradorPlataforma
-    ? ["ADMIN_EMPRESA", "SUPERVISOR", "USUARIO"]
-    : ["SUPERVISOR", "USUARIO"];
+$perfisPermitidos = $perfisGerenciaveis;
 
 if (
     $nome === "" ||
@@ -212,8 +231,10 @@ if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
 
 try {
     $pdo->beginTransaction();
+    // No PC, a conta nasce na versão 1, a mesma com que o Central a criará.
     $insert = $pdo->prepare(
-        "INSERT INTO usuarios (company_id, name, email, password_hash, role) VALUES (:company_id, :name, :email, :password_hash, :role)",
+        "INSERT INTO usuarios (company_id, name, email, password_hash, role, remote_auth_version)
+         VALUES (:company_id, :name, :email, :password_hash, :role, :remote_auth_version)",
     );
     $insert->execute([
         "company_id" => $empresaId,
@@ -221,6 +242,7 @@ try {
         "email" => $email,
         "password_hash" => password_hash($senha, PASSWORD_DEFAULT),
         "role" => $perfil,
+        "remote_auth_version" => trace_e_instalacao_local() ? 1 : null,
     ]);
 
     $id = (int) $pdo->lastInsertId();

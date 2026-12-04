@@ -30,7 +30,12 @@ export function users(store) {
     store.state.companyLoginDomain ||
     "dallogix.local";
   const defaultEmailPrefix = users.length ? "" : "admin";
-  const roleOptions = platform
+  // No Central o administrador da empresa também gerencia outros
+  // administradores; no PC industrial, só supervisores e operadores. O modo
+  // vem do /api/health.php (installation_mode), não do endereço aberto: o PC
+  // acessado pelo IP da rede local continua sendo PC.
+  const centralInstallation = store.state.installationMode === "central";
+  const roleOptions = platform || centralInstallation
     ? ["ADMIN_EMPRESA", "SUPERVISOR", "USUARIO"]
     : ["SUPERVISOR", "USUARIO"];
   const companyField = platform
@@ -51,7 +56,9 @@ export function users(store) {
     ? companyScoped
       ? `Crie e gerencie os acessos de ${selectedCompany?.name || "esta empresa"}.`
       : "Crie administradores, supervisores e usuários para cada empresa."
-    : "Crie supervisores e usuários para sua empresa.";
+    : centralInstallation
+      ? "Crie administradores, supervisores e usuários para sua empresa."
+      : "Crie supervisores e usuários para sua empresa.";
   const backAction = companyScoped
     ? `data-action="back-company" data-company-id="${esc(companyId)}"`
     : `data-action="back-settings"`;

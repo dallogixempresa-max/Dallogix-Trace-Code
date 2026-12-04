@@ -90,15 +90,30 @@ final class RepositorioPayloadSincronizacao
             return $payload;
         }
 
-        if (in_array($action, ["USUARIO_CRIADO", "USUARIO_ATUALIZADO"], true)) {
+        // --- Usuários (PC -> Central) -----------------------------------------
+        if (in_array($action, ["USUARIO_CRIADO", "USUARIO_ATUALIZADO", "SENHA_ATUALIZADA"], true)) {
             // Login criado ou alterado no PC: vai ao Central com o hash da senha
             // (nunca a senha) para o mesmo usuário entrar no site e no PC.
             $user = $this->buscarUsuario($companyId, $entityId);
-            if ($user !== null) {
-                $payload["data"] = array_merge($data, $user);
+            if ($user === null) {
+                return $payload;
             }
+            if ($action === "USUARIO_CRIADO") {
+                unset($user["remote_user_id"]);
+                $payload["data"] = array_merge($data, $user);
+                return $payload;
+            }
+            // Edição: perfil/ativo/nome e a versão de partida são os gravados no
+            // momento da edição; o hash só vai quando a senha foi redefinida.
+            $identity = ["email" => $user["email"], "remote_user_id" => $user["remote_user_id"]];
+            if ($action === "SENHA_ATUALIZADA" || ($data["password_reset"] ?? false) === true) {
+                $identity["password_hash"] = $user["password_hash"];
+                $identity["must_change_password"] = $user["must_change_password"];
+            }
+            $payload["data"] = array_merge($data, $identity);
             return $payload;
         }
+        // --- fim Usuários -------------------------------------------------------
 
         if ($action === "RELATORIO_AUDITORIA_PUBLICADO") {
             $sourceManifestId = filter_var(
@@ -161,7 +176,7 @@ final class RepositorioPayloadSincronizacao
             return null;
         }
         $statement = $this->connection->prepare(
-            "SELECT email, name, role, active, password_hash, must_change_password
+            "SELECT email, name, role, active, password_hash, must_change_password, remote_user_id
              FROM usuarios WHERE id = :id AND company_id = :company_id LIMIT 1",
         );
         $statement->execute(["id" => $userId, "company_id" => $companyId]);
@@ -176,6 +191,7 @@ final class RepositorioPayloadSincronizacao
             "active" => (int) $user["active"] === 1,
             "password_hash" => (string) $user["password_hash"],
             "must_change_password" => (int) $user["must_change_password"] === 1,
+            "remote_user_id" => $user["remote_user_id"] === null ? null : (int) $user["remote_user_id"],
         ];
     }
 

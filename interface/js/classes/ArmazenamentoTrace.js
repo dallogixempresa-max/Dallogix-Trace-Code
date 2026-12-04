@@ -64,6 +64,8 @@ export class ArmazenamentoTrace {
       users: [],
       userRole: null,
       companyLoginDomain: null,
+      // "central" ou "local", conforme installation_mode do /api/health.php.
+      installationMode: null,
       configuration: null,
       equipments: [],
       equipmentsLoaded: false,
