@@ -15,7 +15,7 @@ if ($usuario["company_id"] === null) {
 }
 session_write_close();
 
-$repositorio = new RepositorioTrilhaAuditoria(obter_conexao_banco());
+$repositorio = new RepositorioTrilhaAuditoria(obter_conexao_banco(), trace_e_instalacao_local());
 $resultado = $repositorio->listar(
     (int) $usuario["company_id"],
     RepositorioTrilhaAuditoria::normalizarFiltros($_GET),

@@ -15,6 +15,7 @@ function verificar(bool $condition, string $message): void
     }
 }
 
+date_default_timezone_set("America/Sao_Paulo");
 $pdo = new PDO("sqlite::memory:", null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $pdo->exec("CREATE TABLE usuarios (id INTEGER PRIMARY KEY, company_id INTEGER, name TEXT, email TEXT)");
 $pdo->exec("CREATE TABLE logs_auditoria (id INTEGER PRIMARY KEY AUTOINCREMENT, event_uuid TEXT, company_id INTEGER, user_id INTEGER, action TEXT, entity_type TEXT, entity_id INTEGER, metadata TEXT, created_at TEXT, delivered_at TEXT)");
@@ -51,12 +52,26 @@ verificar($filtro(["equipment_code" => "DALA-B"])["pagination"]["total"] === 1, 
 verificar($filtro(["origin" => "pc"])["pagination"]["total"] === 2, "Filtro por origem PC.");
 verificar($filtro(["origin" => "central"])["pagination"]["total"] === 1, "Filtro por origem Central.");
 verificar($filtro(["from" => "2026-12-02", "to" => "2026-12-02"])["pagination"]["total"] === 1, "Filtro por período.");
+// created_at em UTC: 01:30 UTC de 04/12 é 22:30 de 03/12 em Brasília.
+$insert->execute([7, 1, "ROMANEIO_REABERTO", "romaneio", 51, "{}", "2026-12-04 01:30:00"]);
+verificar($filtro(["action" => "ROMANEIO_REABERTO", "to" => "2026-12-03"])["pagination"]["total"] === 1, "Ação às 22:30 BRT de 03/12 entra na data final 03/12.");
+verificar($filtro(["action" => "ROMANEIO_REABERTO", "from" => "2026-12-04"])["pagination"]["total"] === 0, "Ação às 22:30 BRT de 03/12 não entra na data inicial 04/12.");
+verificar($filtro(["action" => "ROMANEIO_REABERTO", "from" => "2026-12-03", "to" => "2026-12-03"])["pagination"]["total"] === 1, "Período de um dia usa o fuso da operação.");
+$pdo->exec("DELETE FROM logs_auditoria WHERE action = 'ROMANEIO_REABERTO'");
+
+// No PC industrial todo registro local nasceu no PC.
+$repoPc = new Repositorio($pdo, true);
+$noPc = $repoPc->listar(7, Repositorio::normalizarFiltros([]));
+verificar(array_unique(array_column($noPc["data"], "origin")) === ["pc"], "No PC as ações locais devem aparecer como origem PC.");
+verificar($repoPc->listar(7, Repositorio::normalizarFiltros(["origin" => "pc"]))["pagination"]["total"] === 3, "No PC o filtro origem PC traz tudo.");
+verificar($repoPc->listar(7, Repositorio::normalizarFiltros(["origin" => "central"]))["pagination"]["total"] === 0, "No PC não há ações do Central.");
+
 verificar($filtro(["action" => "X'; DROP TABLE logs_auditoria; --"])["pagination"]["total"] === 3, "Filtro inválido é ignorado.");
 verificar($filtro(["page" => "99"])["pagination"]["page"] === 1, "Página além do fim volta para a última.");
 
 $root = __DIR__ . "/..";
 $api = file_get_contents("{$root}/servidor/api/sistema/auditoria.php");
-verificar(str_contains($api, 'exigir_perfil(["ADMIN_EMPRESA"])') && str_contains($api, 'exigir_metodo_http(["GET"])'), "Endpoint somente leitura do ADMIN_EMPRESA.");
+verificar(str_contains($api, 'exigir_perfil(["ADMIN_EMPRESA"])') && str_contains($api, 'exigir_metodo_http(["GET"])') && str_contains($api, "trace_e_instalacao_local()"), "Endpoint somente leitura do ADMIN_EMPRESA.");
 verificar(str_contains((string) file_get_contents("{$root}/servidor/api/auditoria.php"), "/sistema/auditoria.php"), "Alias /api/auditoria.php ausente.");
 
 echo "ok\n";

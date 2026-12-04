@@ -25,7 +25,11 @@ final class RepositorioTrilhaAuditoria
         "reason", "command", "stop_reason", "result", "resolution_note", "pdf_search_field",
     ];
 
-    public function __construct(private readonly PDO $connection)
+    /**
+     * @param bool $instalacaoLocal true no PC industrial: lá todo registro da
+     *                              trilha nasceu no próprio PC (origem "pc").
+     */
+    public function __construct(private readonly PDO $connection, private readonly bool $instalacaoLocal = false)
     {
     }
 
@@ -88,18 +92,24 @@ final class RepositorioTrilhaAuditoria
             $params["equipment_code_a"] = $filtros["equipment_code"];
             $params["equipment_code_b"] = $filtros["equipment_code"];
         }
-        if ($filtros["origin"] === "pc") {
+        if ($this->instalacaoLocal) {
+            // No PC industrial não há ações do Central na trilha local.
+            if ($filtros["origin"] === "central") {
+                $where[] = "1 = 0";
+            }
+        } elseif ($filtros["origin"] === "pc") {
             $where[] = $syncedEvent;
         } elseif ($filtros["origin"] === "central") {
             $where[] = "NOT " . $syncedEvent;
         }
+        // created_at é gravado/lido em UTC; o período é escolhido no fuso da operação.
         if ($filtros["from"] !== null) {
             $where[] = "a.created_at >= :from_date";
-            $params["from_date"] = $filtros["from"] . " 00:00:00";
+            $params["from_date"] = self::limiteUtc($filtros["from"] . " 00:00:00");
         }
         if ($filtros["to"] !== null) {
             $where[] = "a.created_at <= :to_date";
-            $params["to_date"] = $filtros["to"] . " 23:59:59";
+            $params["to_date"] = self::limiteUtc($filtros["to"] . " 23:59:59");
         }
         $whereSql = implode(" AND ", $where);
         $from = "FROM logs_auditoria a LEFT JOIN usuarios u ON u.id = a.user_id AND u.company_id = a.company_id";
@@ -144,7 +154,7 @@ final class RepositorioTrilhaAuditoria
                 "entity_id" => $row["entity_id"] === null ? null : (int) $row["entity_id"],
                 "user_name" => $row["user_name"],
                 "user_email" => $row["user_email"],
-                "origin" => $synced ? "pc" : "central",
+                "origin" => $this->instalacaoLocal || $synced ? "pc" : "central",
                 "summary" => $summary,
             ];
         }
@@ -159,6 +169,13 @@ final class RepositorioTrilhaAuditoria
                 "truncated" => $truncated,
             ],
         ];
+    }
+
+    private static function limiteUtc(string $localDateTime): string
+    {
+        return (new \DateTimeImmutable($localDateTime, new \DateTimeZone(date_default_timezone_get())))
+            ->setTimezone(new \DateTimeZone("UTC"))
+            ->format("Y-m-d H:i:s");
     }
 
     private function json(string $column, string $path): string
