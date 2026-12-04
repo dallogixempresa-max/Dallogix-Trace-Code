@@ -1,20 +1,11 @@
-import { setFormFeedback } from "../componentes/form-feedback.js?v=202612040102";
+import { setFormFeedback } from "../componentes/form-feedback.js?v=202612030101";
 
 function desabilitarBotaoEnviar(form, disabled) {
   const button = form.querySelector('button[type="submit"]');
   if (button) button.disabled = disabled;
 }
 
-function prepararCarregamento({
-  root,
-  store,
-  navigate,
-  loadingId,
-  dashboardQuery,
-  notify,
-  readForm,
-  confirmar = (mensagem) => Boolean(globalThis.confirm?.(mensagem)),
-}) {
+function prepararCarregamento({ root, store, navigate, loadingId, dashboardQuery, notify, readForm }) {
   const form = root.querySelector("#prepare-loading-form");
   if (!form) return;
 
@@ -23,18 +14,11 @@ function prepararCarregamento({
     desabilitarBotaoEnviar(form, true);
     try {
       const raw = readForm(form);
-      const payload = {
+      await store.prepareLoading({
         romaneio_id: loadingId(),
         truck_id: raw.truck_id,
         equipment_id: raw.equipment_id,
-      };
-      try {
-        await store.prepareLoading(payload);
-      } catch (error) {
-        // Romaneio destinado a outro PC: transferir só com confirmação explícita.
-        if (error?.serverCode !== "REASSIGN_REQUIRED" || !confirmar(error.message)) throw error;
-        await store.prepareLoading({ ...payload, reassign_installation: true });
-      }
+      });
       await navigate("work", dashboardQuery());
     } catch (error) {
       notify(error.message);

@@ -1,5 +1,5 @@
-const CACHE_NAME = "trace-shell-20261204-gestao-admin-02";
-const APPLICATION_ASSET_VERSION = "202612040102";
+const CACHE_NAME = "trace-shell-20261203-telas-flexiveis-01";
+const APPLICATION_ASSET_VERSION = "202612030101";
 const PRECACHE_CONCURRENCY = 4;
 const SHELL = [
   "/",
@@ -36,7 +36,6 @@ const SHELL = [
   "/telas/empresas/empresas.html",
   "/telas/importar-romaneio/importar-romaneio.html",
   "/telas/logs-erros/logs-erros.html",
-  "/telas/auditoria/auditoria.html",
   "/telas/ocorrencias/ocorrencias.html",
   "/telas/operacao/operacao.html",
   "/telas/painel/painel.html",
@@ -58,7 +57,6 @@ const SHELL = [
   "/telas/empresas/empresas.js",
   "/telas/importar-romaneio/importar-romaneio.js",
   "/telas/logs-erros/logs-erros.js",
-  "/telas/auditoria/auditoria.js",
   "/telas/ocorrencias/ocorrencias.js",
   "/telas/operacao/operacao.js",
   "/telas/painel/painel.js",
@@ -79,7 +77,6 @@ const SHELL = [
   "/telas/empresas/empresas.css",
   "/telas/importar-romaneio/importar-romaneio.css",
   "/telas/logs-erros/logs-erros.css",
-  "/telas/auditoria/auditoria.css",
   "/telas/ocorrencias/ocorrencias.css",
   "/telas/operacao/operacao.css",
   "/telas/painel/painel.css",

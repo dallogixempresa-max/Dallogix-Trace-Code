@@ -12,15 +12,12 @@ export class ServicoInstalacoesIndustriais {
   }
 
   async loadIndustrialInstallations() {
-    // O administrador da empresa consulta os PCs da própria empresa: a API
-    // resolve a empresa pela sessão, sem company_id.
-    const ownCompany = this.state.userRole === "ADMIN_EMPRESA";
-    if (!ownCompany && !this.state.selectedCompanyId) {
+    if (!this.state.selectedCompanyId) {
       throw new Error("Nenhuma empresa selecionada.");
     }
 
     const url = new URL("/api/instalacoes_industriais.php", "http://trace.local");
-    if (!ownCompany) url.searchParams.set("company_id", String(this.state.selectedCompanyId));
+    url.searchParams.set("company_id", String(this.state.selectedCompanyId));
     url.searchParams.set("include_archived", "1");
 
     const installations = [];
@@ -131,34 +128,6 @@ export class ServicoInstalacoesIndustriais {
     const result = await this.jsonResponse(
       response,
       "Não foi possível vincular a Dala ao PC.",
-    );
-    await this.loadIndustrialInstallations();
-    return result.data;
-  }
-
-  async unassignIndustrialEquipment(installationId) {
-    const result = await this.performAction(
-      "unassign_equipment",
-      installationId,
-      "Não foi possível desvincular a Dala do PC.",
-    );
-    await this.loadIndustrialInstallations();
-    return result.data;
-  }
-
-  async renameIndustrialInstallation(installationId, name) {
-    const response = await this.api.fetch("/api/instalacoes_industriais.php", {
-      method: "POST",
-      headers: this.jsonHeaders(),
-      body: JSON.stringify({
-        action: "rename",
-        installation_id: Number(installationId),
-        name: String(name || "").trim(),
-      }),
-    });
-    const result = await this.jsonResponse(
-      response,
-      "Não foi possível renomear o PC industrial.",
     );
     await this.loadIndustrialInstallations();
     return result.data;

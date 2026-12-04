@@ -1,14 +1,14 @@
 import { button, esc } from "../../js/funcoes/html.js";
-import { data, numero } from "../../js/funcoes/formato.js?v=202612040102";
-import { agora } from "../../js/funcoes/relogio.js?v=202612040102";
-import { rotuloComando, rotuloEstado, rotuloStatusComando, rotuloStatusRomaneio } from "../../js/funcoes/rotulos.js?v=202612040102";
+import { data, numero } from "../../js/funcoes/formato.js?v=202612030101";
+import { agora } from "../../js/funcoes/relogio.js?v=202612030101";
+import { rotuloComando, rotuloEstado, rotuloStatusComando, rotuloStatusRomaneio } from "../../js/funcoes/rotulos.js?v=202612030101";
 import {
   pageHeader,
   manifestsTable,
   statuses,
-} from "../../js/funcoes/view.js?v=202612040102";
+} from "../../js/funcoes/view.js?v=202612030101";
 
-import { itemRow, industrialPcDate, listaBuscaProdutos } from "../../js/funcoes/romaneio.js?v=202612040102";
+import { itemRow, industrialPcDate, listaBuscaProdutos } from "../../js/funcoes/romaneio.js?v=202612030101";
 export function manifestEdit(store) {
   const manifest = store.state.manifestDetail;
   if (!manifest) return `${pageHeader("Operação / romaneios", "Editar romaneio", "Carregando…")}`;
@@ -23,6 +23,5 @@ export function manifestEdit(store) {
   <label>Placa do caminhão<input name="plate" required value="${esc(manifest.plate || "")}" /></label>
   <label>Expedidor<input name="expedidor" value="${esc(manifest.expedidor || "")}" /></label>
   <label>Motorista<input name="driver_name" value="${esc(manifest.driver_name || "")}" /></label>
-  <label data-installation-field hidden>Dala/PC de destino<select name="installation_id" data-current="${esc(manifest.assigned_installation_id ?? "")}"><option value="">${esc(manifest.origin_installation_name ? `Sem atribuição (PC de origem: ${manifest.origin_installation_name})` : "Sem PC fixo (escolher a Dala ao preparar o carregamento)")}</option></select></label>
   </div></section><br><section class="panel"><div class="panel-heading"><h3>Itens do romaneio</h3>${button("Adicionar item", "add-item", "secondary")}</div><div class="table-wrap"><table id="manifest-items" class="mobile-card-table"><thead><tr><th>Produto</th><th>Quantidade</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>${listaBuscaProdutos(store.state.products || [])}</section><br><div class="actions"><button class="button secondary" data-action="goto-manifests" type="button">Cancelar</button>${button("Salvar alterações", "submit-manifest-edit")}</div></form>`;
 }

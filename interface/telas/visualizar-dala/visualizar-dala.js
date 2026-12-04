@@ -1,7 +1,7 @@
-import { dataHora, numero } from "../../js/funcoes/formato.js?v=202612040102";
+import { dataHora, numero } from "../../js/funcoes/formato.js?v=202612030101";
 import { button, esc } from "../../js/funcoes/html.js";
 import { rotuloComando, rotuloEstado, rotuloEvento, rotuloStatusComando } from "../../js/funcoes/rotulos.js";
-import { pageHeader, physicalStateBadge } from "../../js/funcoes/view.js?v=202612040102";
+import { pageHeader, physicalStateBadge } from "../../js/funcoes/view.js?v=202612030101";
 
 export function dalaView(store) {
   const dala = store.state.equipmentDetail;
@@ -15,7 +15,7 @@ export function dalaView(store) {
     planned > 0 ? Math.min(100, Math.round((loaded / planned) * 100)) : 0;
   const commands = store.state.dalaCommands || [];
   const pagination = store.state.dalaCommandsPagination || { page: 1, per_page: 30, total: commands.length, pages: 1 };
-  const commandRows = commands.length ? commands.map((command) => `<tr><td data-label="ID">#${esc(command.id)}</td><td data-label="Comando">${esc(rotuloComando(command.command))}<small><code>${esc(command.command)}</code></small></td><td data-label="Status">${esc(rotuloStatusComando(command.status))}</td><td data-label="Solicitado em">${esc(dataHora(command.requested_at))}</td><td data-label="Resposta">${esc(command.response_message || "Aguardando resposta")}</td></tr>`).join("") : '<tr><td colspan="5" class="empty-cell">Nenhum comando registrado para esta Dala.</td></tr>';
+  const commandRows = commands.length ? commands.map((command) => `<tr><td data-label="ID">#${command.id}</td><td data-label="Comando">${esc(rotuloComando(command.command))}<small><code>${esc(command.command)}</code></small></td><td data-label="Status">${esc(rotuloStatusComando(command.status))}</td><td data-label="Solicitado em">${esc(dataHora(command.requested_at))}</td><td data-label="Resposta">${esc(command.response_message || "Aguardando resposta")}</td></tr>`).join("") : '<tr><td colspan="5" class="empty-cell">Nenhum comando registrado para esta Dala.</td></tr>';
   const commandSummary = `<p class="muted dala-diagnostics-summary">A rotina diária não apaga estes comandos; zerar a empresa remove o histórico dela. Mostrando ${commands.length} de ${Number(pagination.total) || 0}, em páginas de ${Number(pagination.per_page) || 30}.</p>`;
   const commandPagination = Number(pagination.pages) > 1
     ? `<nav class="table-pagination" aria-label="Paginação do histórico de comandos"><span>Página ${pagination.page} de ${pagination.pages}</span><div class="actions"><button class="button secondary small" data-action="dala-command-page" data-id="${dala.id}" data-page="${Number(pagination.page) - 1}" type="button"${Number(pagination.page) <= 1 ? " disabled" : ""}>Anterior</button><button class="button secondary small" data-action="dala-command-page" data-id="${dala.id}" data-page="${Number(pagination.page) + 1}" type="button"${Number(pagination.page) >= Number(pagination.pages) ? " disabled" : ""}>Próxima</button></div></nav>`

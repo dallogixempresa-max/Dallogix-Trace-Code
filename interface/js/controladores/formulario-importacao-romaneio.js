@@ -274,15 +274,12 @@ export function bindCsvManifestImportForm({
   store,
   documentRef = document,
   formDataFactory = (target) => new FormData(target),
-  carregarInstalacoes = () => {},
 } = {}) {
   if (!form) return false;
 
   const feedback = documentRef.querySelector("#csv-import-feedback");
   const showFeedback = (message, tone = "") => definirFeedback(feedback, message, tone);
   nomeDoArquivo(form);
-  // Dala/PC de destino opcional (2+ PCs); vai no FormData como installation_id.
-  carregarInstalacoes(form, store);
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();

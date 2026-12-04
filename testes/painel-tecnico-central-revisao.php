@@ -114,7 +114,6 @@ verificar(str_contains($comandosIndustriais, "PainelTecnicoCentral::carregarComa
     && str_contains($comandosIndustriais, "PainelTecnicoCentral::paginaHistoricoDala(")
     && str_contains($comandosIndustriais, '$total += count($pcCommands)'),
     "Histórico da Dala no Central deve incluir os comandos dados no PC.");
-verificar(str_contains($fonte("interface/telas/visualizar-dala/visualizar-dala.js"), '#${esc(command.id)}'), "ID do comando deve ser escapado.");
 
 // 6) Lista de empresas: degradada se qualquer PC ativo estiver fora.
 $empresas = $fonte("servidor/api/empresas/empresas.php");

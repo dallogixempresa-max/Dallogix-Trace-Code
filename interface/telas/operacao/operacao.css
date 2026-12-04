@@ -1,6 +1,6 @@
 /* Tela de operação: acompanhamento do romaneio e comandos da Dala. */
-@import url("/css/responsive.css?v=202612040102");
-@import url("/css/consistencia.css?v=202612040102");
+@import url("/css/responsive.css?v=202612030101");
+@import url("/css/consistencia.css?v=202612030101");
 
 /* A tela trabalha com três blocos claros: cabeçalho, acompanhamento e controle.
    Todas as regras ficam escopadas para não alterar as demais telas. */
@@ -1352,14 +1352,8 @@ body.work-page:has(.work-operation-screen) .work-screen-header {
   body.work-page:has(.work-operation-screen) .work-operation-layout { flex: 1 1 auto; min-height: 0; grid-template-rows: minmax(0, 1fr); }
   body.work-page:has(.work-operation-screen) .work-status-column,
   body.work-page:has(.work-operation-screen) .work-machine-panel { min-height: 0; height: auto; max-height: none; overflow: hidden; }
-  /* Os seletores com ".work-status-column >" têm a mesma especificidade das
-     regras antigas (flex: 0 0 auto; overflow: visible) e vêm depois delas;
-     sem isso o painel crescia com todo o conteúdo e a lista não rolava. Só a
-     lista encolhe; se ainda faltar espaço, a coluna rola em vez de cortar. */
-  body.work-page:has(.work-operation-screen) .work-status-column { overflow-y: auto; }
-  body.work-page:has(.work-operation-screen) .work-status-column > .work-live-summary { flex: 0 0 auto; }
-  body.work-page:has(.work-operation-screen) .work-status-column > .work-items-panel { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-  body.work-page:has(.work-operation-screen) .work-items-panel > .work-item-progress-list { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; }
+  body.work-page:has(.work-operation-screen) .work-items-panel { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  body.work-page:has(.work-operation-screen) .work-item-progress-list { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; }
   body.work-page:has(.work-operation-screen) .work-machine-controls .work-routine-controls { grid-template-rows: none; grid-auto-rows: minmax(0, clamp(110px, 24dvh, 320px)); align-content: start; min-height: 0; }
   body.work-page:has(.work-operation-screen) .work-machine-controls .work-routine-controls .button { min-height: 0; height: auto; }
 }

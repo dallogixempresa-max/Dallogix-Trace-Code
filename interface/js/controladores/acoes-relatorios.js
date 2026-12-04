@@ -1,4 +1,4 @@
-import { downloadBlob, downloadCsv } from "../funcoes/downloads.js?v=202612040102";
+import { downloadBlob, downloadCsv } from "../funcoes/downloads.js?v=202612030101";
 
 /** Encaminha exportações e downloads de relatórios sem ampliar o roteador da aplicação. */
 export function criarTratadorAcoesRelatorios({

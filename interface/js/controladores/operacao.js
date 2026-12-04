@@ -1,7 +1,7 @@
 import { esc } from "../funcoes/html.js";
-import { campoBuscaProduto } from "../funcoes/romaneio.js?v=202612040102";
-import { renderStatusDala } from "../funcoes/status-dala.js?v=202612040102";
-import { assinaturaProntidaoFinalizacao } from "../funcoes/regras-carregamento.js?v=202612040102";
+import { campoBuscaProduto } from "../funcoes/romaneio.js?v=202612030101";
+import { renderStatusDala } from "../funcoes/status-dala.js?v=202612030101";
+import { assinaturaProntidaoFinalizacao } from "../funcoes/regras-carregamento.js?v=202612030101";
 
 export function operationStructureSignature(state, clpAvailable) {
   const unselectedLoadings = state.selectedLoadingId

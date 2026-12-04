@@ -866,42 +866,6 @@ table {
   width: 15%;
 }
 
-/* Central: a coluna "Dala/PC de destino" (5ª) entra antes de Ações e Operação.
-   Sete larguras que somam 100%; a tabela de 6 colunas do PC não muda. Só em
-   telas largas: até 900px a tabela vira cartões. */
-@media (min-width: 901px) {
-  .manifests-table.has-destination th:nth-child(1),
-  .manifests-table.has-destination td:nth-child(1) {
-    width: 13%;
-  }
-
-  .manifests-table.has-destination th:nth-child(2),
-  .manifests-table.has-destination td:nth-child(2),
-  .manifests-table.has-destination th:nth-child(3),
-  .manifests-table.has-destination td:nth-child(3),
-  .manifests-table.has-destination th:nth-child(7),
-  .manifests-table.has-destination td:nth-child(7) {
-    width: 15%;
-  }
-
-  .manifests-table.has-destination th:nth-child(4),
-  .manifests-table.has-destination td:nth-child(4),
-  .manifests-table.has-destination th:nth-child(6),
-  .manifests-table.has-destination td:nth-child(6) {
-    width: 13%;
-  }
-
-  .manifests-table.has-destination th:nth-child(5),
-  .manifests-table.has-destination td:nth-child(5) {
-    width: 16%;
-  }
-
-  .manifests-table.has-destination td:nth-child(5) {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-}
-
 .manifests-table td:nth-child(1) {
   white-space: nowrap;
 }

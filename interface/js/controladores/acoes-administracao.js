@@ -7,8 +7,6 @@ const ACOES_ADMINISTRATIVAS = new Set([
   "restore-company",
   "delete-company-permanently",
   "link-industrial-pc-dala",
-  "unlink-industrial-pc-dala",
-  "rename-industrial-pc",
   "generate-industrial-pc-code",
   "toggle-industrial-pc-access",
   "archive-industrial-pc",
@@ -50,16 +48,6 @@ export function criarTratadorAcoesAdministracao({
         button.disabled = false;
       });
     };
-  };
-
-  // A Master gerencia PCs pela tela da empresa; o administrador da empresa,
-  // pela tela de Dalas (lista de Dalas mostra o PC vinculado).
-  const recarregarDadosDosPcs = async () => {
-    if (store.state.userRole === "ADMIN_EMPRESA") {
-      await store.loadEquipments({ force: true });
-    } else {
-      await store.loadCompanyDetail();
-    }
   };
 
   const executarAcaoAdministrativa = async (acao, node) => {
@@ -129,43 +117,9 @@ export function criarTratadorAcoesAdministracao({
         }
         try {
           await store.assignIndustrialEquipment(installationId, equipmentId);
-          await recarregarDadosDosPcs();
+          await store.loadCompanyDetail();
           render();
           notificar("Dala vinculada ao PC industrial.");
-        } catch (error) {
-          notificar(error.message);
-        }
-        return true;
-      }
-      case "unlink-industrial-pc-dala": {
-        const unlock = lockIndustrialPcActions(node);
-        if (!unlock) return true;
-        const name = node.dataset.name || "este PC industrial";
-        try {
-          if (!await confirmarAcao(`Desvincular a Dala do PC industrial "${name}"? Ele deixa de sincronizar até ser vinculado de novo a uma Dala com o mesmo identificador da Dala local dele, ou até cadastrar uma Dala nova no próprio PC.`)) return true;
-          await store.unassignIndustrialEquipment(node.dataset.id);
-          await recarregarDadosDosPcs();
-          render();
-          notificar("Dala desvinculada do PC industrial.");
-        } catch (error) {
-          notificar(error.message);
-        } finally {
-          unlock();
-        }
-        return true;
-      }
-      case "rename-industrial-pc": {
-        const current = node.dataset.name || "";
-        const name = await solicitarTexto("Novo nome do PC industrial (até 160 caracteres):", { confirmar: "Renomear", valorInicial: current, obrigatorio: true });
-        if (name === null) return true;
-        if (!name.trim() || name.trim().length > 160) {
-          notificar("Informe um nome de até 160 caracteres para o PC industrial.");
-          return true;
-        }
-        try {
-          await store.renameIndustrialInstallation(node.dataset.id, name.trim());
-          render();
-          notificar("PC industrial renomeado.");
         } catch (error) {
           notificar(error.message);
         }

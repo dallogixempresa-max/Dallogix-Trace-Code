@@ -9,7 +9,6 @@ const trocarSenha = await ler("servidor/api/autenticacao/trocar_senha.php");
 const instantaneo = await ler("servidor/api/sincronizacao/sincronizacao_instalacao.php");
 const remota = await ler("servidor/src/Aplicacao/ServicoSincronizacaoRemota.php");
 const mapeamentos = await ler("servidor/src/Persistencia/RepositorioMapeamentosSincronizacao.php");
-const tela = await ler("interface/telas/usuarios/usuarios.js");
 const migration = await ler("banco-de-dados/migrations/094_usuarios_sincronizacao_pc.sql");
 
 test("ADMIN_EMPRESA cria e edita administradores da própria empresa só no Central", () => {
@@ -19,25 +18,6 @@ test("ADMIN_EMPRESA cria e edita administradores da própria empresa só no Cent
   assert.doesNotMatch(usuarios, /ADMIN_DALLOGIX", "ADMIN_EMPRESA", "SUPERVISOR/);
   // Continua impedindo desativar o próprio acesso.
   assert.match(usuarios, /\(int\) \$id === \(int\) \$ator\["id"\] && \(!\$ativo \|\| \$perfil !== \$usuarioExistente\["role"\]\)/);
-  assert.match(tela, /const roleOptions = platform \|\| centralInstallation/);
-});
-
-test("tela de usuários decide Central/PC pelo installation_mode do health, não pelo endereço", async () => {
-  // PC industrial aberto pelo IP da rede local (tablet, outro micro).
-  globalThis.window = { location: { hostname: "192.168.0.10", search: "" } };
-  const { users } = await import("../interface/telas/usuarios/usuarios.js");
-  const render = (installationMode) => users({
-    state: { userRole: "ADMIN_EMPRESA", installationMode, users: [], companies: [] },
-  });
-  assert.doesNotMatch(render("local"), /value="ADMIN_EMPRESA"/, "PC pelo IP não oferece Administrador");
-  assert.doesNotMatch(render("local"), /Crie administradores/);
-  assert.doesNotMatch(render(null), /value="ADMIN_EMPRESA"/, "antes do health, perfil restrito");
-  assert.match(render("central"), /value="ADMIN_EMPRESA"/, "Central oferece Administrador");
-  assert.match(render("central"), /Crie administradores, supervisores e usuários para sua empresa\./);
-  assert.doesNotMatch(tela, /window\.location\.hostname/);
-  const aplicacao = await ler("interface/js/aplicacao.js");
-  assert.match(aplicacao, /store\.state\.installationMode = mode;/);
-  assert.match(aplicacao, /if \(previousMode !== mode && currentPage === "users"\) render\(\);/);
 });
 
 test("edição no PC registra só o que mudou e a versão do Central de partida", () => {

@@ -22,14 +22,6 @@ export class ServicoRomaneios {
     // resposta voltar, uma resposta mais antiga não pode sobrescrever a
     // lista/paginação já atualizada por uma chamada mais recente.
     const requestId = ++this.manifestsRequestId;
-    // [romaneios] PCs da empresa para o filtro por Dala/PC (uma vez; no PC
-    // industrial a lista vem vazia ou é negada e o filtro não aparece).
-    if (!this.installationsRequested && ["ADMIN_EMPRESA", "SUPERVISOR"].includes(this.state.userRole)) {
-      this.installationsRequested = true;
-      await this.loadInstallations().catch(() => {
-        this.state.installations = [];
-      });
-    }
     const query = params.toString();
     const response = await this.api.fetch(
       `/api/romaneios.php${query ? `?${query}` : ""}`,
@@ -57,7 +49,6 @@ export class ServicoRomaneios {
       number: String(raw.number || "").trim(),
       expedidor: String(raw.expedidor || "").trim(),
       status: String(raw.status || "").trim(),
-      installation_id: String(raw.installation_id || "").trim(),
     };
     await this.loadManifests();
   }
@@ -70,7 +61,6 @@ export class ServicoRomaneios {
       number: "",
       expedidor: "",
       status: "",
-      installation_id: "",
     };
     await this.loadManifests();
   }
@@ -90,12 +80,7 @@ export class ServicoRomaneios {
   async loadInstallations() {
     const response = await this.api.fetch("/api/instalacoes_industriais.php?limit=50");
     const data = await this.jsonResponse(response, "Não foi possível carregar as instalações.");
-    // A API devolve {installations, equipment_options}; a lista é installations.
-    const payload = data?.data;
-    this.state.installations = Array.isArray(payload)
-      ? payload
-      : (Array.isArray(payload?.installations) ? payload.installations : []);
-    return this.state.installations;
+    this.state.installations = data.data ?? [];
   }
 
   async createManifest(payload) {
