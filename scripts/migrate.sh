@@ -110,36 +110,91 @@ cleanup_migration_lock() {
 }
 trap cleanup_migration_lock EXIT
 
+# --- Espera do MySQL estável no primeiro boot (início) ---
+# No primeiro boot o entrypoint do MySQL sobe um servidor temporário (com
+# --skip-networking, mas já "healthy" pelo socket), cria o banco e o reinicia.
+# Nesse intervalo o socket some e o mysql responde ERROR 2002. Só segue quando
+# o servidor definitivo (skip_networking=0) responde várias vezes seguidas, e
+# repete a obtenção da trava quando ela falha por erro de conexão.
+mysql_wait_seconds="${TRACE_MIGRATE_MYSQL_WAIT_SECONDS:-300}"
+mysql_stable_checks="${TRACE_MIGRATE_MYSQL_STABLE_CHECKS:-3}"
+mysql_retry_interval="${TRACE_MIGRATE_RETRY_INTERVAL_SECONDS:-2}"
+lock_attempts_max="${TRACE_MIGRATE_LOCK_ATTEMPTS:-5}"
+
+wait_mysql_stable() {
+  local deadline=$((SECONDS + mysql_wait_seconds))
+  local consecutive=0
+  local result=""
+  while true; do
+    result="$(mysql_query_raw 'SELECT @@skip_networking' 2>"$lock_directory/wait-error" | tr -d '[:space:]')" || result=""
+    if [[ "$result" == "0" ]]; then
+      consecutive=$((consecutive + 1))
+      if [[ "$consecutive" -ge "$mysql_stable_checks" ]]; then
+        return 0
+      fi
+    else
+      consecutive=0
+    fi
+    if [[ "$SECONDS" -ge "$deadline" ]]; then
+      cat "$lock_directory/wait-error" >&2 2>/dev/null || true
+      echo "ERRO: o MySQL não ficou estável em ${mysql_wait_seconds} segundos." >&2
+      return 1
+    fi
+    sleep "$mysql_retry_interval"
+  done
+}
+# --- Espera do MySQL estável no primeiro boot (fim) ---
+
 # Mantém GET_LOCK na mesma sessão MySQL durante as migrations. O trap encerra
 # explicitamente essa sessão no servidor em toda saída normal do script.
-bash "$root_dir/scripts/docker_compose.sh" --project-directory "$root_dir" exec -T mysql sh -lc \
-  'export MYSQL_PWD="$MYSQL_PASSWORD"; exec mysql --connect-timeout=5 --batch --skip-column-names --unbuffered -u"$MYSQL_USER" "$MYSQL_DATABASE" -e "$1"' \
-  trace-migrate "SELECT GET_LOCK('${migration_lock}', 30), CONNECTION_ID(); SELECT SLEEP(86400)" \
-  > "$lock_output" 2> "$lock_error" &
-lock_pid="$!"
-lock_acquired=""
-lock_wait_seconds=0
-while [[ "$lock_wait_seconds" -lt 35 ]]; do
-  if [[ -s "$lock_output" ]]; then
-    IFS=$'\t' read -r lock_acquired lock_connection_id < "$lock_output" || {
-      lock_acquired=""
-      lock_connection_id=""
-    }
-    if [[ -n "$lock_acquired" ]]; then
+lock_attempt=1
+while true; do
+  wait_mysql_stable || exit 1
+  : > "$lock_output"
+  : > "$lock_error"
+  bash "$root_dir/scripts/docker_compose.sh" --project-directory "$root_dir" exec -T mysql sh -lc \
+    'export MYSQL_PWD="$MYSQL_PASSWORD"; exec mysql --connect-timeout=5 --batch --skip-column-names --unbuffered -u"$MYSQL_USER" "$MYSQL_DATABASE" -e "$1"' \
+    trace-migrate "SELECT GET_LOCK('${migration_lock}', 30), CONNECTION_ID(); SELECT SLEEP(86400)" \
+    > "$lock_output" 2> "$lock_error" &
+  lock_pid="$!"
+  lock_acquired=""
+  lock_connection_id=""
+  lock_wait_seconds=0
+  while [[ "$lock_wait_seconds" -lt 35 ]]; do
+    if [[ -s "$lock_output" ]]; then
+      IFS=$'\t' read -r lock_acquired lock_connection_id < "$lock_output" || {
+        lock_acquired=""
+        lock_connection_id=""
+      }
+      if [[ -n "$lock_acquired" ]]; then
+        break
+      fi
+    fi
+    if ! kill -0 "$lock_pid" 2>/dev/null; then
       break
     fi
-  fi
-  if ! kill -0 "$lock_pid" 2>/dev/null; then
+    sleep 1
+    lock_wait_seconds=$((lock_wait_seconds + 1))
+  done
+  if [[ "$lock_acquired" == "1" && "$lock_connection_id" =~ ^[0-9]+$ ]]; then
     break
   fi
-  sleep 1
-  lock_wait_seconds=$((lock_wait_seconds + 1))
-done
-if [[ "$lock_acquired" != "1" || ! "$lock_connection_id" =~ ^[0-9]+$ ]]; then
+  # Repete só quando a sessão da trava terminou por queda de conexão (o
+  # MySQL reiniciou); trava ocupada por outro processo continua sendo erro.
+  if ! kill -0 "$lock_pid" 2>/dev/null \
+    && [[ "$lock_attempt" -lt "$lock_attempts_max" ]] \
+    && grep -Eq 'ERROR (2002|2003|2006|2013)|Can.t connect to local MySQL server' "$lock_error"; then
+    wait "$lock_pid" 2>/dev/null || true
+    lock_pid=""
+    echo "Aviso: o MySQL ficou indisponível ao obter a trava de migrations (tentativa ${lock_attempt}/${lock_attempts_max}); aguardando o servidor estabilizar." >&2
+    lock_attempt=$((lock_attempt + 1))
+    sleep "$mysql_retry_interval"
+    continue
+  fi
   cat "$lock_error" >&2
   echo "ERRO: não foi possível obter a trava de migrations em 30 segundos." >&2
   exit 1
-fi
+done
 lock_held=1
 
 mysql_query "CREATE TABLE IF NOT EXISTS schema_migrations (

@@ -25,9 +25,14 @@ RUN set -eux; \
         done; \
         rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-mysql; \
         rpm -K "$d"/*.rpm; \
-        ! rpm -K "$d"/*.rpm | grep -Ev 'digests signatures OK$'; \
+        # "! pipeline" não interrompe o build com set -e; o if aborta de verdade
+        # quando algum pacote vem sem assinatura ("digests OK" sem "signatures").
+        if rpm -K "$d"/*.rpm | grep -Ev 'digests signatures OK$'; then \
+            echo 'ERRO: pacote MySQL sem assinatura GPG valida; build interrompido.' >&2; \
+            exit 1; \
+        fi; \
         microdnf install --assumeyes --setopt=install_weak_deps=0 perl-interpreter numactl-libs net-tools procps-ng systemd; \
-        rpm -Uvh "$d"/*.rpm; \
+        rpm --define '_pkgverify_level all' -Uvh "$d"/*.rpm; \
         rm -rf "$d"; \
     fi; \
     microdnf clean all; \

@@ -36,3 +36,37 @@ homolog_exigir_servidor_de_teste() {
     exit 3
   fi
 }
+
+# --- Anonimização da cópia da produção (início) ---
+# Colunas com segredos que não podem sair da produção para o servidor de teste:
+# códigos de ativação, tokens de dispositivo, de sincronização e de integração.
+# A senha de todos os usuários vira a senha de teste (password_hash).
+homolog_colunas_segredo_sql() {
+  printf '%s' "'password_hash','token_hash','token_lookup_hash','sync_token','sync_token_hash','installation_token_hash','activation_code','activation_code_hash','code_hash'"
+}
+
+# Lê "tabela<TAB>coluna<TAB>YES|NO" (is_nullable) da entrada e escreve o SQL que
+# troca as senhas pelo hash de teste e invalida os demais segredos.
+homolog_sql_anonimizacao() {
+  local senha_hash="$1" tabela coluna nulavel
+  [[ "$senha_hash" =~ ^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$ ]] || {
+    echo "ERRO: hash bcrypt da senha de teste inválido." >&2
+    return 1
+  }
+  while IFS=$'\t' read -r tabela coluna nulavel; do
+    [[ -n "$tabela" ]] || continue
+    [[ "$tabela" =~ ^[A-Za-z0-9_]+$ && "$coluna" =~ ^[A-Za-z0-9_]+$ ]] || {
+      echo "ERRO: nome de tabela/coluna inesperado: $tabela.$coluna" >&2
+      return 1
+    }
+    if [[ "$coluna" == "password_hash" ]]; then
+      printf "UPDATE \`%s\` SET \`password_hash\` = '%s';\n" "$tabela" "$senha_hash"
+    elif [[ "$nulavel" == "YES" ]]; then
+      printf 'UPDATE `%s` SET `%s` = NULL WHERE `%s` IS NOT NULL;\n' "$tabela" "$coluna" "$coluna"
+    else
+      # Valor aleatório e único por linha: nenhum token da produção continua válido.
+      printf 'UPDATE `%s` SET `%s` = SHA2(CONCAT(UUID(), RAND()), 256) WHERE `%s` IS NOT NULL;\n' "$tabela" "$coluna" "$coluna"
+    fi
+  done
+}
+# --- Anonimização da cópia da produção (fim) ---
