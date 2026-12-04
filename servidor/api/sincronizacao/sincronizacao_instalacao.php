@@ -6,6 +6,7 @@ define("TRACE_SKIP_SESSION", true);
 
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
 require_once __DIR__ . "/../../src/Aplicacao/DetalhesHeartbeatInstalacao.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioConfiguracoesEmpresaSincronizadas.php";
 
 if (trace_e_instalacao_local()) {
     responder_json(["error" => "Endpoint disponível somente no servidor central."], 403);
@@ -441,6 +442,9 @@ responder_json([
         "romaneios_finalizados" => $finishedManifests,
         "carregamentos_ativos" => $carregamentos,
         "comandos" => $commandStatement->fetchAll(),
+        // relatorios-config: o Central é a fonte das configurações da empresa.
+        "configuracoes_empresa" => (new App\Persistencia\RepositorioConfiguracoesEmpresaSincronizadas($pdo))
+            ->paraInstantaneo($companyId),
         "sync_cursor" => $syncCursorValue,
         "sent_at" => date("c"),
     ],

@@ -132,6 +132,10 @@ try {
             "sync_remote_url_configurada" => $syncUrl !== "",
             "pdf_fields" => array_keys($mappingNormalizado),
             "pdf_search_field" => $pdfSearchField,
+            // Valores completos para o Central aplicar a alteração feita no
+            // PC (configuração da empresa vale em todas as Dalas).
+            "pdf_field_mapping" => (object) $mappingNormalizado,
+            "changed_at_epoch_ms" => (int) floor(microtime(true) * 1000),
         ],
     );
     $pdo->commit();

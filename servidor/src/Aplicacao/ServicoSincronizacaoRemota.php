@@ -6,6 +6,7 @@ namespace App\Aplicacao;
 
 use App\Persistencia\RepositorioCarregamentosRemotos;
 use App\Persistencia\RepositorioComandosRemotos;
+use App\Persistencia\RepositorioConfiguracoesEmpresaSincronizadas;
 use App\Persistencia\RepositorioEquipamentosRemotos;
 use App\Persistencia\RepositorioFilaSincronizacao;
 use App\Persistencia\RepositorioProdutosRemotos;
@@ -22,6 +23,7 @@ require_once __DIR__ . "/../Persistencia/RepositorioRomaneiosRemotos.php";
 require_once __DIR__ . "/../Persistencia/RepositorioEquipamentosRemotos.php";
 require_once __DIR__ . "/../Persistencia/RepositorioComandosRemotos.php";
 require_once __DIR__ . "/../Persistencia/RepositorioCarregamentosRemotos.php";
+require_once __DIR__ . "/../Persistencia/RepositorioConfiguracoesEmpresaSincronizadas.php";
 
 final class ServicoSincronizacaoRemota
 {
@@ -237,6 +239,14 @@ final class ServicoSincronizacaoRemota
             );
 
             $updated += $this->repositorioProdutos->sincronizar($companyId, $snapshot["produtos"] ?? []);
+
+            // relatorios-config: configurações da empresa vindas do Central
+            // (chave ausente num Central antigo: mantém a configuração local).
+            $updated += (new RepositorioConfiguracoesEmpresaSincronizadas($this->connection))->aplicarDoCentral(
+                $companyId,
+                $snapshot["configuracoes_empresa"] ?? null,
+                $this->filaSincronizacao,
+            );
 
             $equipmentIds = [];
             foreach (($snapshot["equipamentos"] ?? []) as $remoteEquipment) {
