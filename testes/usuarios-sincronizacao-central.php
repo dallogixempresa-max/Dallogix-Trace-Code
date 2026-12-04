@@ -195,6 +195,23 @@ try {
     confere(false, 'Payload de PC antigo não pode lançar exceção: ' . $e->getMessage());
 }
 
+// 14b. PC antigo (sem versão) com senha redefinida: só a senha vale no Central,
+// como no Central antigo; nome/perfil/ativo do PC antigo não sobrescrevem.
+$r = $repo->aplicarEventoDoPc(9, 77, 'USUARIO_ATUALIZADO', [
+    'email' => 'joao@empresa.com.br', 'remote_user_id' => 2, 'name' => 'Velho', 'role' => 'USUARIO', 'active' => false,
+    'password_reset' => true, 'password_hash' => $p3, 'must_change_password' => true,
+], 2, false);
+$joao = $linha(2);
+confere($r['resultado'] === 'senha_atualizada_sem_versao' && $joao['password_hash'] === $p3 && (int) $joao['must_change_password'] === 1
+    && (int) $joao['auth_version'] === 7 && $joao['name'] === 'João' && (int) $joao['active'] === 1,
+    'Senha redefinida em PC antigo vale no Central novo (só hash, troca obrigatória e auth_version).');
+$antes = $linha(1);
+$repo->aplicarEventoDoPc(9, 77, 'USUARIO_ATUALIZADO', [
+    'email' => 'dono@empresa.com.br', 'remote_user_id' => 1, 'password_reset' => true, 'password_hash' => $p3,
+], 48, false);
+confere($linha(1) == $antes, 'PC antigo continua sem alterar a senha do ADMIN_EMPRESA.');
+$db->exec("UPDATE usuarios SET password_hash = '{$p2}', must_change_password = 0, auth_version = 6 WHERE id = 2");
+
 // 15. Instantâneo Central -> PC: só logins da empresa, com hash e auth_version.
 $lista = $repo->listarParaInstantaneo(9);
 $emails = array_column($lista, 'email');
@@ -203,6 +220,9 @@ confere(in_array('dono@empresa.com.br', $emails, true) && in_array('maria@empres
 $joaoLista = array_values(array_filter($lista, static fn($u) => $u['email'] === 'joao@empresa.com.br'))[0] ?? [];
 confere(($joaoLista['auth_version'] ?? 0) === 6 && ($joaoLista['active'] ?? null) === true && ($joaoLista['password_hash'] ?? '') === $p2,
     'Instantâneo leva ativo, hash e auth_version.');
+$anaLista = array_values(array_filter($lista, static fn($u) => $u['email'] === 'ana@empresa.com.br'))[0] ?? [];
+confere(($anaLista['active'] ?? null) === false && array_key_exists('password_hash', $anaLista) && $anaLista['password_hash'] === null,
+    'Conta inativa vai ao PC sem o hash da senha.');
 
 if ($falhas > 0) {
     exit(1);

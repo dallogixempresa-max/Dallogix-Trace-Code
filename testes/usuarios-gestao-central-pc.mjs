@@ -77,3 +77,8 @@ test("migration 094 é idempotente", () => {
   assert.match(migration, /ADD COLUMN source_installation_id BIGINT UNSIGNED NULL/);
   assert.match(migration, /ADD COLUMN remote_auth_version INT UNSIGNED NULL/);
 });
+
+test("PC recusa troca de senha do ADMIN_EMPRESA vinculado (a senha é do Central)", () => {
+  assert.match(trocarSenha, /trace_e_instalacao_local\(\) && \(string\) \$stored\["role"\] === "ADMIN_EMPRESA" && \$stored\["remote_user_id"\] !== null/);
+  assert.match(trocarSenha, /"error_code" => "SENHA_ADMIN_NO_CENTRAL"/);
+});

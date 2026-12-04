@@ -123,16 +123,20 @@ final class RepositorioUsuariosSincronizacao
         if ($replay) {
             return $this->resultado($targetId, "ignorado_reenvio", $this->mapeamento($localUserId, $target));
         }
+        $passwordReset = $action === "SENHA_ATUALIZADA" || ($data["password_reset"] ?? false) === true;
         $baseVersion = filter_var($data["base_auth_version"] ?? null, FILTER_VALIDATE_INT);
         if ($baseVersion === false || $baseVersion === null) {
-            // PC antigo: não sabe de qual versão partiu, então não sobrescreve.
-            return $this->resultado($targetId, "ignorado_sem_versao");
+            // PC antigo: não sabe de qual versão partiu. Durante a transição
+            // (PC antigo com Central novo) aplica só a senha redefinida no PC,
+            // como o Central antigo fazia; nome, perfil e ativo não sobrescrevem.
+            return $passwordReset
+                ? $this->aplicarSenhaSemVersao($companyId, $targetId, $email, $target, $data, $localUserId)
+                : $this->resultado($targetId, "ignorado_sem_versao");
         }
         if ((int) $baseVersion !== (int) $target["auth_version"]) {
             return $this->resultado($targetId, "conflito_versao_antiga");
         }
 
-        $passwordReset = $action === "SENHA_ATUALIZADA" || ($data["password_reset"] ?? false) === true;
         $sets = [];
         $params = ["id" => $targetId, "company_id" => $companyId];
         $credentialChanged = false;
@@ -186,6 +190,33 @@ final class RepositorioUsuariosSincronizacao
         return $this->resultado($targetId, "atualizado", $this->mapeamento($localUserId, $updated));
     }
 
+    /**
+     * PC antigo (sem base_auth_version) com senha redefinida: aplica só
+     * password_hash e must_change_password e incrementa auth_version.
+     */
+    private function aplicarSenhaSemVersao(int $companyId, int $targetId, string $email, array $target, array $data, int $localUserId): array
+    {
+        $hash = (string) ($data["password_hash"] ?? "");
+        if (preg_match(self::HASH_BCRYPT, $hash) !== 1) {
+            return $this->resultado($targetId, "ignorado_sem_versao");
+        }
+        if (hash_equals((string) $target["password_hash"], $hash)) {
+            return $this->resultado($targetId, "sem_mudanca", $this->mapeamento($localUserId, $target));
+        }
+        $this->connection->prepare(
+            "UPDATE usuarios SET password_hash = :password_hash, must_change_password = :must_change,
+                 auth_version = auth_version + 1
+             WHERE id = :id AND company_id = :company_id",
+        )->execute([
+            "password_hash" => $hash,
+            "must_change" => $this->bool($data["must_change_password"] ?? false) ? 1 : 0,
+            "id" => $targetId,
+            "company_id" => $companyId,
+        ]);
+        $updated = $this->buscarCentralPorEmail($email) ?? $target;
+        return $this->resultado($targetId, "senha_atualizada_sem_versao", $this->mapeamento($localUserId, $updated));
+    }
+
     /** @return list<array<string,mixed>> */
     public function listarParaInstantaneo(int $companyId): array
     {
@@ -202,7 +233,8 @@ final class RepositorioUsuariosSincronizacao
             "email" => strtolower((string) $row["email"]),
             "role" => (string) $row["role"],
             "active" => (int) $row["active"] === 1,
-            "password_hash" => (string) $row["password_hash"],
+            // Conta inativa só precisa chegar desativada ao PC: o hash não vai.
+            "password_hash" => (int) $row["active"] === 1 ? (string) $row["password_hash"] : null,
             "must_change_password" => (int) $row["must_change_password"] === 1,
             "auth_version" => (int) $row["auth_version"],
         ], $statement->fetchAll(PDO::FETCH_ASSOC));
@@ -212,7 +244,9 @@ final class RepositorioUsuariosSincronizacao
 
     /**
      * Aplica no PC os logins da empresa enviados pelo Central. Login com evento
-     * ainda não enviado fica como está (a mudança local vai primeiro ao Central).
+     * ainda não enviado mantém nome e senha locais (a mudança local vai primeiro
+     * ao Central), mas desativação e redução de perfil feitas no Central valem
+     * sempre. Conta inativa chega sem hash: só é desativada.
      */
     public function aplicarInstantaneo(int $companyId, array $remoteUsers): int
     {
@@ -227,16 +261,17 @@ final class RepositorioUsuariosSincronizacao
             $hash = (string) ($remote["password_hash"] ?? "");
             $name = trim((string) ($remote["name"] ?? ""));
             $version = filter_var($remote["auth_version"] ?? null, FILTER_VALIDATE_INT);
+            $active = $this->bool($remote["active"] ?? false) ? 1 : 0;
+            $hasHash = preg_match(self::HASH_BCRYPT, $hash) === 1;
             if ($remoteId === false || $remoteId === null || $remoteId < 1
                 || !filter_var($email, FILTER_VALIDATE_EMAIL)
                 || !in_array($role, self::PERFIS_EMPRESA, true)
-                || preg_match(self::HASH_BCRYPT, $hash) !== 1
+                || (!$hasHash && $active === 1)
                 || $version === false || $version === null
             ) {
                 continue;
             }
             $name = mb_substr($name !== "" ? $name : $email, 0, 160);
-            $active = $this->bool($remote["active"] ?? false) ? 1 : 0;
             $mustChange = $this->bool($remote["must_change_password"] ?? false) ? 1 : 0;
 
             $byRemote = $this->buscarLocal("remote_user_id = :value", (int) $remoteId);
@@ -269,8 +304,13 @@ final class RepositorioUsuariosSincronizacao
             if ((int) ($local["company_id"] ?? 0) !== $companyId
                 || ($local["remote_user_id"] !== null && (int) $local["remote_user_id"] !== (int) $remoteId)
                 || (string) $local["email"] !== $email
-                || $this->temEventoPendente((int) $local["id"])
             ) {
+                continue;
+            }
+            if ($this->temEventoPendente((int) $local["id"]) || !$hasHash) {
+                // Evento local na fila (ou conta inativa sem hash): só aplica a
+                // perda de acesso decidida no Central.
+                $updated += $this->aplicarPerdaDeAcesso($companyId, $local, $role, $active);
                 continue;
             }
             $hashChanged = !hash_equals((string) $local["password_hash"], $hash);
@@ -309,6 +349,29 @@ final class RepositorioUsuariosSincronizacao
             $updated++;
         }
         return $updated;
+    }
+
+    /** Desativação e redução de perfil vindas do Central; nome e senha locais ficam. */
+    private function aplicarPerdaDeAcesso(int $companyId, array $local, string $remoteRole, int $remoteActive): int
+    {
+        $rank = ["USUARIO" => 1, "SUPERVISOR" => 2, "ADMIN_EMPRESA" => 3];
+        $sets = [];
+        $params = ["id" => (int) $local["id"], "company_id" => $companyId];
+        if ($remoteActive === 0 && (int) $local["active"] === 1) {
+            $sets[] = "active = 0";
+        }
+        if (($rank[$remoteRole] ?? 0) > 0 && ($rank[$remoteRole] ?? 0) < ($rank[(string) $local["role"]] ?? 0)) {
+            $sets[] = "role = :role";
+            $params["role"] = $remoteRole;
+        }
+        if ($sets === []) {
+            return 0;
+        }
+        $this->connection->prepare(
+            "UPDATE usuarios SET " . implode(", ", $sets) . ", auth_version = auth_version + 1
+             WHERE id = :id AND company_id = :company_id",
+        )->execute($params);
+        return 1;
     }
 
     /**

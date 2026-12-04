@@ -54,8 +54,11 @@ $cria(4, 504, 'caio@empresa.com.br', $p1, 'USUARIO', 1, 1, 7);          // tem e
 $cria(5, 505, 'davi@empresa.com.br', $p1b, 'USUARIO', null, 1, 2);      // primeira sincronização
 $cria(6, null, 'velho@empresa.com.br', $p1, 'USUARIO', null);           // criado no PC antes desta versão
 $cria(7, null, 'novo@empresa.com.br', $p1, 'SUPERVISOR', 1);            // criado no PC nesta versão
-$db->exec("INSERT INTO fila_sincronizacao (company_id, event_uuid, aggregate_type, aggregate_id, payload)
-    VALUES (9, 'aaaaaaaa-0000-4000-8000-000000000004', 'user', 4, '{}')");
+$cria(8, 507, 'eva@empresa.com.br', $p1, 'SUPERVISOR', 1, 1, 3);       // edição na fila; rebaixada no Central
+$cria(9, 508, 'fabio@empresa.com.br', $p1, 'USUARIO', 1, 1, 2);         // desativado no Central (sem hash)
+$db->exec("INSERT INTO fila_sincronizacao (company_id, event_uuid, aggregate_type, aggregate_id, payload, status)
+    VALUES (9, 'aaaaaaaa-0000-4000-8000-000000000004', 'user', 4, '{}', 'PENDENTE'),
+           (9, 'aaaaaaaa-0000-4000-8000-000000000008', 'user', 8, '{}', 'ERRO')");
 
 $linha = static function (string $email) use ($db): ?array {
     $s = $db->prepare('SELECT * FROM usuarios WHERE email = :email');
@@ -76,6 +79,8 @@ $repo->aplicarInstantaneo(9, [
     $remoto(504, 'caio@empresa.com.br', $p2, 'USUARIO', false, 2),
     $remoto(505, 'davi@empresa.com.br', $p1, 'USUARIO', true, 1),
     $remoto(506, 'inativo@empresa.com.br', $p1, 'USUARIO', false, 1),
+    $remoto(507, 'eva@empresa.com.br', $p2, 'USUARIO', true, 2),
+    ['password_hash' => null] + $remoto(508, 'fabio@empresa.com.br', $p2, 'USUARIO', false, 2),
     ['id' => 600, 'email' => 'master@dallogix.com.br', 'role' => 'ADMIN_DALLOGIX', 'active' => true, 'password_hash' => $p1, 'auth_version' => 1],
     ['id' => 601, 'email' => 'semhash@empresa.com.br', 'role' => 'USUARIO', 'active' => true, 'auth_version' => 1],
 ]);
@@ -93,8 +98,16 @@ $dono = $linha('dono@empresa.com.br');
 confere((int) $dono['remote_user_id'] === 500 && $dono['password_hash'] === $p1 && $dono['role'] === 'ADMIN_EMPRESA',
     'Login local com e-mail do dono passa a obedecer à conta do Central (sem tomada de conta).');
 $caio = $linha('caio@empresa.com.br');
-confere((int) $caio['active'] === 1 && $caio['password_hash'] === $p1 && (int) $caio['remote_auth_version'] === 1,
-    'Login com edição ainda na fila não é sobrescrito antes de a edição chegar ao Central.');
+confere((int) $caio['active'] === 0 && $caio['password_hash'] === $p1 && (int) $caio['remote_auth_version'] === 1
+    && (int) $caio['auth_version'] === 8,
+    'Login com edição na fila mantém a senha local, mas a desativação do Central vale e encerra a sessão.');
+$eva = $linha('eva@empresa.com.br');
+confere($eva['role'] === 'USUARIO' && $eva['password_hash'] === $p1 && $eva['name'] === 'eva@empresa.com.br'
+    && (int) $eva['auth_version'] === 4 && (int) $eva['remote_auth_version'] === 1,
+    'Rebaixamento de perfil no Central vale mesmo com evento preso na fila; nome e senha locais ficam.');
+$fabio = $linha('fabio@empresa.com.br');
+confere((int) $fabio['active'] === 0 && $fabio['password_hash'] === $p1 && (int) $fabio['auth_version'] === 3,
+    'Conta inativa chega sem hash: o PC só desativa, sem trocar o hash local.');
 $davi = $linha('davi@empresa.com.br');
 confere($davi['password_hash'] === $p1 && (int) $davi['auth_version'] === 2 && (int) $davi['remote_auth_version'] === 1,
     'Primeira sincronização (só o sal do hash difere) não derruba o operador.');
