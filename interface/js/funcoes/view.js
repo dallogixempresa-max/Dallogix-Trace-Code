@@ -97,9 +97,11 @@ export function manifestDestination(r) {
   const arquivado = r.destination_installation_name && Number(r.destination_installation_archived) === 1
     ? " (PC arquivado — editar para escolher outro destino)"
     : "";
-  const origem = r.origin_installation_name && Number(r.origin_installation_id) !== Number(r.destination_installation_id)
+  // A coluna só aparece no central: sempre nomeia o PC de origem, inclusive
+  // quando ele é o próprio destino ("neste PC" não faz sentido no central).
+  const origem = r.origin_installation_name
     ? `<br><small>Criado no PC ${esc(r.origin_installation_name)}</small>`
-    : (r.origin_installation_name ? "<br><small>Criado neste PC</small>" : "");
+    : "";
   // Um único elemento: no modo cartão (td em grid) o texto e o <small> não
   // viram itens separados e a origem fica ao lado do rótulo.
   return `<span class="manifest-destination">${esc(destino)}${esc(arquivado)}${origem}</span>`;

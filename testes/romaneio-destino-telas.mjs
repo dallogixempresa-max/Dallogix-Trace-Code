@@ -126,6 +126,11 @@ test("lista de romaneios mostra Dala/PC de destino e origem no central e filtra 
   assert.match(html, /<th>Dala\/PC de destino<\/th>/);
   assert.match(html, /PC B — Dala B<br><small>Criado no PC PC A<\/small>/);
   assert.match(html, /Sem PC fixo/);
+  const mesmoPc = manifestsTable([
+    { id: 3, number: "R3", status: "AGUARDANDO", destination_installation_id: 1, destination_installation_name: "PC A", origin_installation_id: 1, origin_installation_name: "PC A" },
+  ]);
+  assert.match(mesmoPc, /PC A<br><small>Criado no PC PC A<\/small>/, "no central a origem igual ao destino continua nomeada");
+  assert.doesNotMatch(mesmoPc, /Criado neste PC/);
   const pc = manifestsTable([{ id: 1, number: "R1", status: "AGUARDANDO" }]);
   assert.doesNotMatch(pc, /Dala\/PC de destino/, "no PC industrial a tabela continua igual");
 
