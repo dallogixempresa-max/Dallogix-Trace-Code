@@ -90,7 +90,7 @@ Enquanto o Network Navigator estiver conectado ao SR-X, o leitor não pode usar 
 | `KEYENCE_IMAGE_ARCHIVE_HOST_DIR` | `C:/Keyence/Falhas` | Origem no PC, montada em modo somente leitura. |
 | `KEYENCE_IMAGE_ARCHIVE_FALLBACK_HOST_DIR` | `C:/Windows X-Lite/Keyence/Falhas` | Pasta alternativa local do software Keyence, também montada somente para leitura. Uma foto encontrada em qualquer origem pode atender à solicitação da passagem. |
 | `KEYENCE_IMAGE_UNMATCHED_GRACE_MS` | `300000` | Tempo antes de avisar que há imagens mantidas na fila sem correspondência única. As imagens não são removidas por esse prazo. |
-| `KEYENCE_IMAGE_MAX_AGE_MS` | `300000` | Idade máxima para importar cópias da pasta local de arquivo; não remove imagens já recebidas na caixa do Trace. |
+| `KEYENCE_IMAGE_MAX_AGE_MS` | `300000` | Idade máxima para importar cópias da pasta local de arquivo. Também é o prazo (mínimo 24 h) para tirar da caixa do Trace a foto sem nenhuma falha candidata: ela vai para `descartadas/` com manifesto `.json`, sem ser apagada; foto ambígua continua na caixa. |
 | `KEYENCE_IMAGE_RECEIVE_TIMEOUT_MS` | `120000` | Prazo de 2 minutos para receber e associar a foto de erro; uma foto tardia ainda pode recuperar uma solicitação em `ERRO`. |
 
 ## Arquivos principais

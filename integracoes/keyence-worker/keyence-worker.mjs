@@ -6,8 +6,8 @@ import { link, mkdir, readFile, readdir, rename, unlink, writeFile } from "node:
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { createFtpReceiver } from "./ftp-receiver.mjs";
-import { isAllowedSourceAddress, isKeyenceNoReadFrame, loadPendingImagePages, matchFailurePhotoInOrder, matchUniquePendingImage, parseBarcodeFrame, parseLinuxDefaultGateway, scanEventId, scanTargetFor, sha256 } from "./keyence-core.mjs";
-import { importArchivedImages, readRecoveryImage, scanArchiveForRecovery } from "./image-archive.mjs";
+import { isAllowedSourceAddress, isKeyenceNoReadFrame, loadPendingImagePages, matchFailurePhotoInOrder, matchUniquePendingImage, parseBarcodeFrame, parseLinuxDefaultGateway, scanEventId, scanTargetFor, sha256, shouldDiscardUnmatchedImage, unmatchedImageDiscardAfterMs } from "./keyence-core.mjs";
+import { discardUnmatchedImage, importArchivedImages, readRecoveryImage, scanArchiveForRecovery } from "./image-archive.mjs";
 
 const SERVICE_NAME = "keyence-worker";
 const boundedInteger = (rawValue, fallback, minimum, maximum) => {
@@ -47,6 +47,8 @@ const IMAGE_PROCESS_POLL_MS = 1000;
 const IMAGE_ARCHIVE_POLL_MS = boundedInteger(process.env.KEYENCE_IMAGE_ARCHIVE_POLL_MS, 1000, 500, 10000);
 const ARCHIVE_RECOVERY_ENABLED = process.env.KEYENCE_ARCHIVE_RECOVERY_ENABLED === "1";
 const IMAGE_MAX_AGE_MS = boundedInteger(process.env.KEYENCE_IMAGE_MAX_AGE_MS, 300000, 30000, 86400000);
+// Foto sem nenhuma falha candidata sai da fila depois deste prazo (mín. 24 h).
+const IMAGE_UNMATCHED_DISCARD_AFTER_MS = unmatchedImageDiscardAfterMs(IMAGE_MAX_AGE_MS);
 const POLL_MS = boundedInteger(process.env.KEYENCE_POLL_MS, 500, 100, 5000);
 const HEARTBEAT_MS = boundedInteger(process.env.KEYENCE_HEARTBEAT_MS, 5000, 1000, 60000);
 const SCANNER_NO_READ_TIMEOUT_MS = boundedInteger(process.env.TRACE_SCANNER_NO_READ_TIMEOUT_MS, 1500, 500, 10000);
@@ -646,6 +648,32 @@ async function processImageQueue() {
       const groupKey = name;
       if (!match.request) {
         const ageMs = Math.max(0, Date.now() - receivedAt);
+        if (shouldDiscardUnmatchedImage({ ageMs, match, discardAfterMs: IMAGE_UNMATCHED_DISCARD_AFTER_MS })) {
+          try {
+            if (await discardUnmatchedImage({
+              inboxDirectory: INBOX_DIR,
+              name,
+              reason: match.reason,
+              details: { age_ms: ageMs, image_sha256: imageHash, archived },
+            })) {
+              unmatchedImageCount = Math.max(0, unmatchedImageCount - 1);
+              loggedUnmatchedImages.delete(groupKey);
+              log("info", "Imagem Keyence sem falha correspondente retirada da fila após o prazo; preservada em descartadas.", {
+                age_ms: ageMs,
+                reason: match.reason,
+                discard_after_ms: IMAGE_UNMATCHED_DISCARD_AFTER_MS,
+                image_sha256: imageHash,
+              });
+            }
+            continue;
+          } catch (error) {
+            // Não conseguiu mover: segue como antes (mantida na fila).
+            log("warn", "Não foi possível mover a imagem Keyence sem correspondência para descartadas.", {
+              image_sha256: imageHash,
+              reason: String(error?.message || error).slice(0, 180),
+            });
+          }
+        }
         if (ageMs >= IMAGE_UNMATCHED_GRACE_MS && !loggedUnmatchedImages.has(groupKey)) {
           loggedUnmatchedImages.add(groupKey);
           log("warn", "Imagem Keyence mantida na fila: não há correspondência única e segura.", {

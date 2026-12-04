@@ -138,6 +138,34 @@ export function matchFailurePhotoInOrder(capturedAt, requests, reserved = new Se
     : { request: null, reason: "sem_falha_sem_foto", candidateCount: 0 };
 }
 
+/**
+ * Foto na fila de entrada sem nenhuma solicitação candidata: depois deste
+ * prazo sai da fila (vai para "descartadas", não é apagada). Usa
+ * KEYENCE_IMAGE_MAX_AGE_MS, nunca menos de 24 h: o padrão de importação
+ * (5 min) não pode tirar da fila uma foto que ainda espera a falha chegar.
+ */
+export const UNMATCHED_IMAGE_DISCARD_MIN_MS = 86400000;
+
+export function unmatchedImageDiscardAfterMs(maxAgeMs) {
+  const configured = Number(maxAgeMs);
+  return Number.isFinite(configured) && configured > UNMATCHED_IMAGE_DISCARD_MIN_MS
+    ? Math.floor(configured)
+    : UNMATCHED_IMAGE_DISCARD_MIN_MS;
+}
+
+/**
+ * Só descarta quando nenhuma solicitação pendente poderia receber a foto.
+ * Foto ambígua (mais de uma candidata) continua na fila para revisão. A
+ * recuperação de romaneio encerrado (ARCHIVE_RECOVERY_UPLOAD) lê a pasta do
+ * Keyence, não esta fila, e continua achando a foto original.
+ */
+export function shouldDiscardUnmatchedImage({ ageMs, match, discardAfterMs }) {
+  if (!match || match.request) return false;
+  if (!["sem_falha_sem_foto", "sem_solicitacao_compativel"].includes(match.reason)) return false;
+  if (Number(match.candidateCount ?? 0) !== 0) return false;
+  return Number(ageMs) >= Number(discardAfterMs);
+}
+
 /** Última saca do carregamento (sem passagem seguinte): foto aceita até este tempo depois dela. */
 export const ARCHIVE_IMAGE_OPEN_INTERVAL_MAX_MS = 10000;
 
