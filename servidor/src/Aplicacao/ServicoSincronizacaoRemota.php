@@ -16,6 +16,7 @@ use Throwable;
 
 require_once __DIR__ . "/ValidadorInstantaneoRemoto.php";
 require_once __DIR__ . "/DetalhesHeartbeatInstalacao.php";
+require_once __DIR__ . "/DiagnosticoLocalPcIndustrial.php";
 require_once __DIR__ . "/../Persistencia/RepositorioFilaSincronizacao.php";
 require_once __DIR__ . "/../Persistencia/RepositorioProdutosRemotos.php";
 require_once __DIR__ . "/../Persistencia/RepositorioRomaneiosRemotos.php";
@@ -91,6 +92,8 @@ final class ServicoSincronizacaoRemota
                 (int) $installation["company_id"],
                 (int) ($snapshot["instalacao"]["equipment_id"] ?? 0),
                 (int) ($snapshot["sync_cursor"] ?? 0),
+                // [filas-logs] Central antigo não informa o cursor: sem ele o PC não envia logs.
+                array_key_exists("error_log_cursor", $snapshot) ? (int) $snapshot["error_log_cursor"] : null,
             );
             return ["enabled" => true, "synced" => true, "updated" => $updated];
         } catch (Throwable $exception) {
@@ -103,6 +106,10 @@ final class ServicoSincronizacaoRemota
                 } catch (Throwable) {
                     // Central antigo recusa o heartbeat sem Dala; nada a fazer.
                 }
+            } else {
+                // [filas-logs] O Central precisa saber que este PC não está
+                // sincronizando: envia o heartbeat com o erro, sem confirmar a fila.
+                $this->enviarSinalDeVidaAposFalha($centralUrl, $installationToken, $installation);
             }
             return [
                 "enabled" => true,
@@ -458,7 +465,33 @@ final class ServicoSincronizacaoRemota
         return $id === false ? null : (int) $id;
     }
 
-    private function enviarSinaisDeVida(string $centralUrl, string $token, int $companyId, int $remoteEquipmentId, int $syncCursor): void
+    /** @param array<string,mixed> $installation */
+    private function enviarSinalDeVidaAposFalha(string $centralUrl, string $token, array $installation): void
+    {
+        try {
+            $this->enviarSinaisDeVida(
+                $centralUrl,
+                $token,
+                (int) $installation["company_id"],
+                (int) ($installation["remote_equipment_id"] ?? 0),
+                0,
+                null,
+                "ERRO",
+            );
+        } catch (Throwable) {
+            // Sem conexão com o Central não há o que avisar; o erro já ficou local.
+        }
+    }
+
+    private function enviarSinaisDeVida(
+        string $centralUrl,
+        string $token,
+        int $companyId,
+        int $remoteEquipmentId,
+        int $syncCursor,
+        ?int $errorLogCursor = null,
+        string $pcStatus = "ONLINE",
+    ): void
     {
         if ($remoteEquipmentId < 1) {
             throw new RuntimeException("A instalação não possui uma Dala vinculada para enviar o heartbeat.");
@@ -520,26 +553,47 @@ final class ServicoSincronizacaoRemota
         $diskFreePercent = is_numeric($diskFree) && is_numeric($diskTotal) && (float) $diskTotal > 0
             ? round(((float) $diskFree / (float) $diskTotal) * 100, 2)
             : null;
+        // [filas-logs] Resumo da fila local e logs de erro novos para o Central.
+        $diagnostic = [];
+        try {
+            $diagnostic["sync"] = DiagnosticoLocalPcIndustrial::resumoFila($this->connection);
+        } catch (Throwable) {
+        }
+        $errorLogs = null;
+        if ($errorLogCursor !== null) {
+            try {
+                $errorLogs = DiagnosticoLocalPcIndustrial::logsParaEnvio($this->connection, $errorLogCursor);
+            } catch (Throwable) {
+                $errorLogs = null;
+            }
+        }
+        // [/filas-logs]
         $this->solicitarDados(
             rtrim($centralUrl, "/") . "/api/sincronizacao_instalacao.php",
             $token,
             "POST",
             [
                 "action" => "heartbeat",
-                // O heartbeat só é enviado depois que o pacote do servidor
-                // central foi validado e aplicado. Assim ele confirma, de
-                // forma idempotente, quais eventos chegaram ao PC industrial.
+                // O heartbeat só confirma a fila (delivered_queue_id > 0)
+                // depois que o pacote do servidor central foi validado e
+                // aplicado. Assim ele confirma, de forma idempotente, quais
+                // eventos chegaram ao PC industrial.
                 "delivered_queue_id" => max(0, $syncCursor),
                 "industrial_pc" => [
-                    "status" => "ONLINE",
+                    "status" => $pcStatus,
                     "reported_at" => date("c"),
                     "disk" => [
                         "free_bytes" => is_numeric($diskFree) ? (int) $diskFree : null,
                         "total_bytes" => is_numeric($diskTotal) ? (int) $diskTotal : null,
                         "free_percent" => $diskFreePercent,
                     ],
+                    ...$diagnostic,
                 ],
                 "heartbeats" => $heartbeats,
+                ...($errorLogs === null || $errorLogs["logs"] === [] ? [] : [
+                    "error_logs_after" => $errorLogs["after"],
+                    "error_logs" => $errorLogs["logs"],
+                ]),
             ],
         );
     }

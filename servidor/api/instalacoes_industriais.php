@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . "/../configuracao/bootstrap.php";
 require_once __DIR__ . "/../src/Aplicacao/PoliticaGestaoPcIndustrial.php";
+require_once __DIR__ . "/../src/Persistencia/RepositorioConfirmacaoFilaCentral.php";
 
 use App\Aplicacao\PoliticaGestaoPcIndustrial;
 
@@ -433,6 +434,8 @@ if ($action === "block_access" || $action === "unblock_access") {
                 "name" => (string) $row["name"],
             ],
         );
+        // [filas-logs] PC bloqueado deixa de segurar a fila dos outros PCs.
+        (new App\Persistencia\RepositorioConfirmacaoFilaCentral($pdo))->marcarEntregues((int) $row["company_id"]);
         $pdo->commit();
         json_response(["data" => ["id" => $installationId, "blocked" => $blocked]]);
     } catch (Throwable $exception) {
@@ -502,6 +505,8 @@ if ($action === "archive" || $action === "restore_archive") {
                 "name" => (string) $row["name"],
             ],
         );
+        // [filas-logs] PC arquivado deixa de segurar a fila dos outros PCs.
+        (new App\Persistencia\RepositorioConfirmacaoFilaCentral($pdo))->marcarEntregues((int) $row["company_id"]);
         $pdo->commit();
         json_response(["data" => ["id" => $installationId, "archived" => $archive]]);
     } catch (Throwable $exception) {
@@ -623,24 +628,8 @@ if ($action === "revoke_access") {
             "equipment_id" => $row["equipment_id"] === null ? null : (int) $row["equipment_id"],
             ],
         );
-        $markDelivered = $pdo->prepare(
-            "UPDATE fila_sincronizacao q
-             JOIN (
-               SELECT company_id, MIN(last_delivered_queue_id) AS acknowledged_through
-               FROM instalacoes_industriais
-               WHERE company_id = :installation_company_id
-                 AND sync_token_hash IS NOT NULL AND equipment_id IS NOT NULL
-               GROUP BY company_id
-             ) acknowledged ON acknowledged.company_id = q.company_id
-               AND q.id <= acknowledged.acknowledged_through
-             SET q.status = 'ENVIADO', q.last_error = NULL, q.processing_started_at = NULL
-             WHERE q.company_id = :queue_company_id
-               AND q.status IN ('PENDENTE', 'ERRO')",
-        );
-        $markDelivered->execute([
-            "installation_company_id" => (int) $row["company_id"],
-            "queue_company_id" => (int) $row["company_id"],
-        ]);
+        // [filas-logs] Mesma regra da confirmação por PC (bloqueado/arquivado/parado não segura).
+        (new App\Persistencia\RepositorioConfirmacaoFilaCentral($pdo))->marcarEntregues((int) $row["company_id"]);
         $pdo->commit();
         json_response(["data" => [
             "id" => $installationId,

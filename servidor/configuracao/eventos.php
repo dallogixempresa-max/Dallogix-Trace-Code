@@ -125,9 +125,20 @@ function record_operational_event(
     registrar_evento_operacional($connection, $user, $action, $entityType, $entityId, $payload);
 }
 
-function registrar_log_erro(Throwable $exception, string $origem = "api"): void
+/**
+ * @param array{company_id?:int|string|null,contexto?:array<string,mixed>} $escopo
+ *   Endpoints sem sessão (PC industrial autenticado por token) informam aqui a
+ *   empresa e a instalação; sem isso o log ficava com company_id NULL e o
+ *   ADMIN_EMPRESA não o via em Logs de erros.
+ */
+function registrar_log_erro(Throwable $exception, string $origem = "api", array $escopo = []): void
 {
     $usuario = obter_usuario_sessao();
+    $empresaEscopo = filter_var($escopo["company_id"] ?? null, FILTER_VALIDATE_INT, ["options" => ["min_range" => 1]]);
+    $empresaLog = $empresaEscopo !== false && $empresaEscopo !== null
+        ? (int) $empresaEscopo
+        : ($usuario["company_id"] ?? null);
+    $contextoEscopo = is_array($escopo["contexto"] ?? null) ? $escopo["contexto"] : [];
     $mensagem = trim($exception->getMessage()) ?: "Falha inesperada.";
     $mensagem = trace_redigir_segredos($mensagem);
     $mensagem = mb_substr($mensagem, 0, 1000);
@@ -136,6 +147,7 @@ function registrar_log_erro(Throwable $exception, string $origem = "api"): void
     try {
         $contexto = json_encode(
             [
+                ...$contextoEscopo,
                 "correlation_id" => trace_correlation_id(),
                 "tipo" => get_class($exception),
                 "arquivo" => basename($exception->getFile()),
@@ -153,7 +165,7 @@ function registrar_log_erro(Throwable $exception, string $origem = "api"): void
             "INSERT INTO logs_erros (company_id, user_id, origem, mensagem, contexto) VALUES (:company_id, :user_id, :origem, :mensagem, :contexto)",
         );
         $statement->execute([
-            "company_id" => $usuario["company_id"] ?? null,
+            "company_id" => $empresaLog,
             "user_id" => $usuario["id"] ?? null,
             "origem" => mb_substr($origem, 0, 120),
             "mensagem" => $mensagem,

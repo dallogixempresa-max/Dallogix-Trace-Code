@@ -5,7 +5,7 @@ import test from "node:test";
 test("lote de sincronização recusado (422) fica registrado em logs_erros", async () => {
   const fonte = await readFile(new URL("../servidor/api/sincronizacao/sincronizacao_eventos.php", import.meta.url), "utf8");
   const captura = fonte.slice(fonte.lastIndexOf("} catch (Throwable $exception) {"));
-  const registro = captura.indexOf('registrar_log_erro($exception, "sincronizacao.eventos.rejeitado")');
+  const registro = captura.indexOf('registrar_log_erro($exception, "sincronizacao.eventos.rejeitado"');
   const resposta = captura.indexOf('responder_json(["error" => $exception->getMessage()], 422)');
   assert.ok(registro > 0, "a recusa do lote precisa ir para logs_erros");
   assert.ok(resposta > registro, "o registro precisa acontecer antes de responder 422 ao PC");

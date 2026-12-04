@@ -1457,7 +1457,19 @@ try {
     }
     // O lote inteiro volta para o PC e é reenviado. Sem este registro, a causa
     // da recusa só existia na resposta HTTP e não dava para auditar depois.
-    registrar_log_erro($exception, "sincronizacao.eventos.rejeitado");
+    // [filas-logs] O endpoint roda sem sessão: a empresa e o PC vêm da
+    // credencial da instalação, para a recusa aparecer ao ADMIN_EMPRESA.
+    registrar_log_erro($exception, "sincronizacao.eventos.rejeitado", [
+        "company_id" => $companyId,
+        "contexto" => [
+            "installation_id" => $installationId,
+            "installation_name" => (string) ($company["installation_name"] ?? ""),
+            "equipment_id" => $installationEquipmentId,
+            "equipment_code" => $assignedEquipmentCode,
+            "event_uuid" => isset($eventUuid) ? (string) $eventUuid : null,
+            "action" => isset($action) ? (string) $action : null,
+        ],
+    ]);
     responder_json(["error" => $exception->getMessage()], 422);
 }
 

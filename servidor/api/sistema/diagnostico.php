@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioConfirmacaoFilaCentral.php";
 
 exigir_metodo_http(["GET"]);
 $user = exigir_perfil(["ADMIN_DALLOGIX", "ADMIN_EMPRESA", "SUPERVISOR"]);
@@ -84,6 +85,20 @@ if ($companyId !== null && !trace_e_instalacao_local()) {
     }
 }
 
+// [filas-logs] Situação de cada PC/Dala da empresa no Central: fila
+// Central→PC ainda não confirmada por ele e o resumo da fila do próprio PC
+// (pendentes, erros, fila morta, último erro) recebido no heartbeat.
+$industrialInstallations = [];
+if ($companyId !== null && !trace_e_instalacao_local()) {
+    try {
+        $industrialInstallations = (new App\Persistencia\RepositorioConfirmacaoFilaCentral($pdo))
+            ->pendenciasPorInstalacao($companyId);
+    } catch (Throwable $exception) {
+        $industrialInstallations = [];
+    }
+}
+// [/filas-logs]
+
 $storagePath = dirname(__DIR__, 3) . "/armazenamento";
 $diskFree = is_dir($storagePath) ? disk_free_space($storagePath) : false;
 $diskTotal = is_dir($storagePath) ? disk_total_space($storagePath) : false;
@@ -144,6 +159,9 @@ json_response([
         "commands" => $commands->fetchAll(),
         "errors" => $errors->fetchAll(),
         "installation" => $installation,
+        // [filas-logs] A tela de logs distingue log do próprio PC de log do Central.
+        "installation_mode" => $localInstallation ? "local" : "central",
+        "industrial_installations" => $industrialInstallations,
         "disk" => $disk,
         "checked_at" => date("c"),
     ],
