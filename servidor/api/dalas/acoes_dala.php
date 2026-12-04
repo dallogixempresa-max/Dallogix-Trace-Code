@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
 require_once __DIR__ . "/../../src/Aplicacao/InicializadorAcoesDala.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioFilaSincronizacao.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioConfiguracaoAcoesDala.php";
 
 exigir_metodo_http(["GET", "POST", "PATCH", "DELETE"]);
 $method = strtoupper((string) ($_SERVER["REQUEST_METHOD"] ?? "GET"));
@@ -28,6 +30,23 @@ function require_dala(PDO $pdo, int $equipmentId, int $companyId): void
     if (!$statement->fetch()) {
         json_response(["error" => "Dala não encontrada."], 404);
     }
+}
+
+/**
+ * Ações e gatilhos sincronizam nos dois sentidos: no Central, a mudança do
+ * administrador ganha uma revisão nova (vai ao PC pelo instantâneo); no PC, a
+ * configuração completa entra na fila para o Central.
+ */
+function sincronizar_configuracao_acoes(PDO $pdo, int $companyId, int $equipmentId): void
+{
+    $repository = new App\Persistencia\RepositorioConfiguracaoAcoesDala($pdo);
+    if (!trace_e_instalacao_local()) {
+        $repository->registrarMudancaDoAdministrador($companyId, $equipmentId);
+        return;
+    }
+    $code = $pdo->prepare("SELECT equipment_code FROM equipamentos WHERE id = :id AND company_id = :company_id LIMIT 1");
+    $code->execute(["id" => $equipmentId, "company_id" => $companyId]);
+    $repository->enfileirarConfiguracaoDoPc($companyId, $equipmentId, (string) $code->fetchColumn());
 }
 
 function action_payload(array $payload): array
@@ -67,6 +86,7 @@ if ($method === "POST") {
         $insert->execute(["company_id" => $companyId, "equipment_id" => $equipmentId, ...$data, "ordem" => $next]);
         $createdId = (int) $pdo->lastInsertId();
         record_operational_event($pdo, $user, "ACAO_DALA_CRIADA", "acao_dala", $createdId, ["equipment_id" => (int) $equipmentId, "comando" => $data["comando"]]);
+        sincronizar_configuracao_acoes($pdo, $companyId, (int) $equipmentId);
         $pdo->commit();
     } catch (PDOException $exception) {
         if ($pdo->inTransaction()) {
@@ -89,7 +109,7 @@ if ($method === "PATCH") {
     if ($action === "reorder") {
         $ids = array_values(array_filter($payload["ids"] ?? [], fn($id) => filter_var($id, FILTER_VALIDATE_INT)));
         $pdo->beginTransaction();
-        try { $update = $pdo->prepare("UPDATE acoes_dala SET ordem = :ordem WHERE id = :id AND equipment_id = :equipment_id AND company_id = :company_id"); foreach ($ids as $index => $id) $update->execute(["ordem" => $index + 1, "id" => $id, "equipment_id" => $equipmentId, "company_id" => $companyId]); $pdo->commit(); }
+        try { $update = $pdo->prepare("UPDATE acoes_dala SET ordem = :ordem WHERE id = :id AND equipment_id = :equipment_id AND company_id = :company_id"); foreach ($ids as $index => $id) $update->execute(["ordem" => $index + 1, "id" => $id, "equipment_id" => $equipmentId, "company_id" => $companyId]); sincronizar_configuracao_acoes($pdo, $companyId, (int) $equipmentId); $pdo->commit(); }
         catch (Throwable $exception) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $exception; }
         json_response(["data" => ["reordered" => true]]);
     }
@@ -114,6 +134,7 @@ if ($method === "PATCH") {
         }
         $update = $pdo->prepare("UPDATE gatilhos_dala SET acao_id = :acao_id, ativo = :ativo WHERE id = :id AND equipment_id = :equipment_id AND company_id = :company_id");
         $update->execute(["acao_id" => $actionId, "ativo" => !empty($payload["ativo"]) ? 1 : 0, "id" => $triggerId, "equipment_id" => $equipmentId, "company_id" => $companyId]);
+        sincronizar_configuracao_acoes($pdo, $companyId, (int) $equipmentId);
         json_response(["data" => ["updated" => true]]);
     }
     $id = filter_var($payload["id"] ?? null, FILTER_VALIDATE_INT);
@@ -122,12 +143,17 @@ if ($method === "PATCH") {
     $update = $pdo->prepare("UPDATE acoes_dala SET comando = :comando, rotulo = :rotulo, cor = :cor, visivel = :visivel, modo = :modo WHERE id = :id AND equipment_id = :equipment_id AND company_id = :company_id");
     $update->execute([...$data, "id" => $id, "equipment_id" => $equipmentId, "company_id" => $companyId]);
     if ($update->rowCount() !== 1) json_response(["error" => "Ação não encontrada."], 404);
+    sincronizar_configuracao_acoes($pdo, $companyId, (int) $equipmentId);
     json_response(["data" => ["updated" => true]]);
 }
 if ($method === "DELETE") {
     $id = filter_var($_GET["id"] ?? null, FILTER_VALIDATE_INT);
     $delete = $pdo->prepare("DELETE FROM acoes_dala WHERE id = :id AND equipment_id = :equipment_id AND company_id = :company_id");
     $delete->execute(["id" => $id, "equipment_id" => $equipmentId, "company_id" => $companyId]);
-    json_response(["data" => ["deleted" => $delete->rowCount() === 1]]);
+    $deleted = $delete->rowCount() === 1;
+    if ($deleted) {
+        sincronizar_configuracao_acoes($pdo, $companyId, (int) $equipmentId);
+    }
+    json_response(["data" => ["deleted" => $deleted]]);
 }
 json_response(["error" => "Método não permitido."], 405);

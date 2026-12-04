@@ -16,6 +16,7 @@ require_once __DIR__ . "/../../src/Persistencia/RepositorioAuditoriaEventosSincr
 require_once __DIR__ . "/../../src/Persistencia/RepositorioCarregamentosEventos.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioComandosEventos.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioDalasEventos.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioConfiguracaoAcoesDala.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioProdutosEventos.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioRomaneiosEventos.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioStatusDispositivosEventos.php";
@@ -1240,6 +1241,19 @@ try {
                 );
                 $entityId = (int) $equipmentId;
             }
+        }
+
+        // Dalas/PCs: ações e gatilhos configurados no PC (estado completo).
+        // Uma configuração inválida não derruba o lote: fica só na auditoria.
+        if ($action === App\Persistencia\RepositorioConfiguracaoAcoesDala::EVENTO_PC) {
+            $actionsEquipmentId = $findEquipment($companyId, $data);
+            try {
+                (new App\Persistencia\RepositorioConfiguracaoAcoesDala($pdo))
+                    ->aplicarDoPc($companyId, $actionsEquipmentId, $data);
+            } catch (RuntimeException $actionsException) {
+                registrar_log_erro($actionsException, "sincronizacao.eventos.acoes_dala");
+            }
+            $entityId = $actionsEquipmentId;
         }
 
         if ($action === "DALA_CADASTRADA" || $action === "DALA_ATUALIZADA") {

@@ -6,17 +6,21 @@ define("TRACE_SKIP_SESSION", true);
 
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
 require_once __DIR__ . "/../../src/Aplicacao/DetalhesHeartbeatInstalacao.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioConfiguracaoAcoesDala.php";
 
 if (trace_e_instalacao_local()) {
     responder_json(["error" => "Endpoint disponível somente no servidor central."], 403);
 }
 
 exigir_metodo_http(["GET", "POST"]);
-$company = exigir_instalacao_remota();
+// Dalas/PCs: o heartbeat (POST) também é aceito de PC ativado ainda sem
+// Dala, para que o Central mostre que ele está ligado. O snapshot (GET)
+// continua exigindo a Dala vinculada.
+$company = exigir_instalacao_remota(($_SERVER["REQUEST_METHOD"] ?? "GET") === "POST");
 $pdo = obter_conexao_banco();
 $companyId = (int) $company["id"];
 $installationId = (int) $company["installation_id"];
-$equipmentId = (int) $company["equipment_id"];
+$equipmentId = (int) ($company["equipment_id"] ?? 0);
 $snapshotQueueCursor = static function (PDO $connection, int $companyId): int {
     $statement = $connection->prepare(
         "SELECT COALESCE(MAX(q.id), 0)
@@ -62,19 +66,23 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     ];
                 }
             }
-            $pcUpsert = $pdo->prepare(
-                "UPDATE instalacoes_industriais
-                 SET status = :status, last_seen_at = NOW(3), details = :details
-                 WHERE id = :installation_id AND company_id = :company_id
-                   AND equipment_id = :equipment_id AND sync_token_hash IS NOT NULL",
-            );
-            $pcUpsert->execute([
+            $pcParameters = [
                 "status" => $pcStatus,
                 "details" => json_encode($pcDetails, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
                 "installation_id" => $installationId,
                 "company_id" => $companyId,
-                "equipment_id" => $equipmentId,
-            ]);
+            ];
+            if ($equipmentId > 0) {
+                $pcParameters["equipment_id"] = $equipmentId;
+            }
+            $pcUpsert = $pdo->prepare(
+                "UPDATE instalacoes_industriais
+                 SET status = :status, last_seen_at = NOW(3), details = :details
+                 WHERE id = :installation_id AND company_id = :company_id
+                   AND " . ($equipmentId > 0 ? "equipment_id = :equipment_id" : "equipment_id IS NULL") . "
+                   AND sync_token_hash IS NOT NULL",
+            );
+            $pcUpsert->execute($pcParameters);
             $industrialPcReceived = $pcUpsert->rowCount() === 1;
 
             // Compatibilidade com instalações que ainda expõem o contrato
@@ -420,6 +428,11 @@ $commandStatement = $pdo->prepare(
 );
 $commandStatement->execute(["company_id" => $companyId, "equipment_id" => $equipmentId]);
 
+// Dalas/PCs: ações e gatilhos da Dala vinculada, com a revisão do Central.
+// Campo novo e opcional: PC antigo ignora, PC novo tolera Central sem ele.
+$dalaActions = (new App\Persistencia\RepositorioConfiguracaoAcoesDala($pdo))
+    ->paraInstantaneo($companyId, $equipmentId);
+
 responder_json([
     "data" => [
         "empresa" => [
@@ -441,6 +454,7 @@ responder_json([
         "romaneios_finalizados" => $finishedManifests,
         "carregamentos_ativos" => $carregamentos,
         "comandos" => $commandStatement->fetchAll(),
+        "acoes_dala" => $dalaActions,
         "sync_cursor" => $syncCursorValue,
         "sent_at" => date("c"),
     ],
