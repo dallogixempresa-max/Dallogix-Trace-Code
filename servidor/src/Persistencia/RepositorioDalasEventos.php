@@ -202,6 +202,16 @@ final class RepositorioDalasEventos
             "company_id" => $companyId,
             "equipment_id" => $equipmentId,
         ]);
+        // Igual à exclusão feita no Central: o histórico finalizado continua
+        // preservado, mas sem apontar para a Dala. Sem isso a FK dos
+        // carregamentos impedia o DELETE e a Dala ficava "fantasma" no Central.
+        $this->connection->prepare(
+            "UPDATE carregamentos SET equipment_id = NULL
+             WHERE company_id = :company_id AND equipment_id = :equipment_id",
+        )->execute([
+            "company_id" => $companyId,
+            "equipment_id" => $equipmentId,
+        ]);
 
         $this->connection->prepare(
             "UPDATE solicitacoes_comandos_clp
@@ -243,8 +253,11 @@ final class RepositorioDalasEventos
             }
         }
 
+        // O próprio PC excluiu a sua única Dala: o próximo DALA_CADASTRADA
+        // dele precisa poder vincular a Dala nova, mesmo que o vínculo anterior
+        // tenha sido feito pela Master (auto_link_first_dala = 0).
         $this->connection->prepare(
-            "UPDATE instalacoes_industriais SET equipment_id = NULL
+            "UPDATE instalacoes_industriais SET equipment_id = NULL, auto_link_first_dala = 1
              WHERE id = :installation_id AND company_id = :company_id AND equipment_id = :equipment_id",
         )->execute([
             "installation_id" => $installationId,
