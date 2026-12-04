@@ -1,6 +1,6 @@
 import { esc, button } from "../../js/funcoes/html.js";
-import { dataHora } from "../../js/funcoes/formato.js?v=202612030101";
-import { pageHeader } from "../../js/funcoes/view.js?v=202612030101";
+import { dataHora } from "../../js/funcoes/formato.js?v=202612040101";
+import { pageHeader } from "../../js/funcoes/view.js?v=202612040101";
 
 const ORIGENS = [["", "Central e PCs"], ["central", "Central"], ["pc", "PCs industriais"]];
 const ROTULOS_RESUMO = {

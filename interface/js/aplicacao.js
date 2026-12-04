@@ -1,42 +1,42 @@
 import {
   configurarSessaoPorAba,
-} from "./sessao.js?v=202612030101";
-import { ClienteApi } from "./api/ClienteApi.js?v=202612030101";
-import { confirmarAcao, limparNotificacao, notificar, solicitarTexto } from "./componentes/notificacoes.js?v=202612030101";
-import { setFormFeedback } from "./componentes/form-feedback.js?v=202612030101";
-import { ServicoOperacao } from "./servicos/ServicoOperacao.js?v=202612030101";
-import { ArmazenamentoTrace } from "./classes/ArmazenamentoTrace.js?v=202612030101";
-import { FORM_ACTIONS } from "./constantes/acoes.js?v=202612030101";
-import { changeOperationLoading, linhaItemRomaneio } from "./controladores/operacao.js?v=202612030101";
-import { createOperationalRealtimeController } from "./controladores/tempo-real.js?v=202612030101";
-import { createPageRefreshController } from "./controladores/page-refresh.js?v=202612030101";
-import { createDalaStatusRealtimeController } from "./controladores/status-dalas-tempo-real.js?v=202612030101";
-import { createMachineCommandQueue } from "./controladores/comandos-maquina.js?v=202612030101";
-import { criarRegistroTelas } from "./controladores/registro-telas.js?v=202612030101";
-import { criarTratadorAcoesNavegacao } from "./controladores/acoes-navegacao.js?v=202612030101";
-import { criarTratadorAcoesAdministracao } from "./controladores/acoes-administracao.js?v=202612030101";
-import { criarTratadorAcoesOperacionais } from "./controladores/acoes-operacionais.js?v=202612030101";
-import { criarTratadorAcoesDiagnostico } from "./controladores/acoes-diagnostico.js?v=202612030101";
-import { criarTratadorAcoesCadastros } from "./controladores/acoes-cadastros.js?v=202612030101";
-import { criarTratadorAcoesInterface, instalarInteracoesGlobaisInterface } from "./controladores/acoes-interface.js?v=202612030101";
-import { criarTratadorAcoesRelatorios } from "./controladores/acoes-relatorios.js?v=202612030101";
-import { criarDelegacaoAcoes, criarDespachanteAcoes } from "./controladores/despachante-acoes.js?v=202612030101";
-import { criarCarregadorPaginas } from "./controladores/carregador-paginas.js?v=202612030101";
-import { createLiveViewController } from "./controladores/estado-visualizacao.js?v=202612030101";
-import { createHidScannerCapture, isScannerNoReadMarker, resultadoCompletoDoLeitor, separarResultadosDoLeitor, separarTempoDeLeitura } from "./controladores/captura-leitor-hid.js?v=202612030101";
-import { aguardandoPassagemM2052 } from "./funcoes/leituras-sem-passagem.js?v=202612030101";
-import { createLocalConnectivityController } from "./controladores/conectividade-local.js?v=202612030101";
-import { bindManifestCreationForm, bindManifestEditForm } from "./controladores/formulario-romaneio.js?v=202612030101";
-import { bindProductForm } from "./controladores/formulario-produto.js?v=202612030101";
-import { bindDalaCreationForm, bindDalaEditForm } from "./controladores/formulario-dala.js?v=202612030101";
-import { bindCsvManifestImportForm, bindPdfManifestImportForm } from "./controladores/formulario-importacao-romaneio.js?v=202612030101";
-import { bindAdministrativeForms } from "./controladores/formularios-administrativos.js?v=202612030101";
-import { bindOperationalForms } from "./controladores/formularios-operacionais.js?v=202612030101";
-import { bindPageForms } from "./controladores/formularios-telas.js?v=202612030101";
+} from "./sessao.js?v=202612040101";
+import { ClienteApi } from "./api/ClienteApi.js?v=202612040101";
+import { confirmarAcao, limparNotificacao, notificar, solicitarTexto } from "./componentes/notificacoes.js?v=202612040101";
+import { setFormFeedback } from "./componentes/form-feedback.js?v=202612040101";
+import { ServicoOperacao } from "./servicos/ServicoOperacao.js?v=202612040101";
+import { ArmazenamentoTrace } from "./classes/ArmazenamentoTrace.js?v=202612040101";
+import { FORM_ACTIONS } from "./constantes/acoes.js?v=202612040101";
+import { changeOperationLoading, linhaItemRomaneio } from "./controladores/operacao.js?v=202612040101";
+import { createOperationalRealtimeController } from "./controladores/tempo-real.js?v=202612040101";
+import { createPageRefreshController } from "./controladores/page-refresh.js?v=202612040101";
+import { createDalaStatusRealtimeController } from "./controladores/status-dalas-tempo-real.js?v=202612040101";
+import { createMachineCommandQueue } from "./controladores/comandos-maquina.js?v=202612040101";
+import { criarRegistroTelas } from "./controladores/registro-telas.js?v=202612040101";
+import { criarTratadorAcoesNavegacao } from "./controladores/acoes-navegacao.js?v=202612040101";
+import { criarTratadorAcoesAdministracao } from "./controladores/acoes-administracao.js?v=202612040101";
+import { criarTratadorAcoesOperacionais } from "./controladores/acoes-operacionais.js?v=202612040101";
+import { criarTratadorAcoesDiagnostico } from "./controladores/acoes-diagnostico.js?v=202612040101";
+import { criarTratadorAcoesCadastros } from "./controladores/acoes-cadastros.js?v=202612040101";
+import { criarTratadorAcoesInterface, instalarInteracoesGlobaisInterface } from "./controladores/acoes-interface.js?v=202612040101";
+import { criarTratadorAcoesRelatorios } from "./controladores/acoes-relatorios.js?v=202612040101";
+import { criarDelegacaoAcoes, criarDespachanteAcoes } from "./controladores/despachante-acoes.js?v=202612040101";
+import { criarCarregadorPaginas } from "./controladores/carregador-paginas.js?v=202612040101";
+import { createLiveViewController } from "./controladores/estado-visualizacao.js?v=202612040101";
+import { createHidScannerCapture, isScannerNoReadMarker, resultadoCompletoDoLeitor, separarResultadosDoLeitor, separarTempoDeLeitura } from "./controladores/captura-leitor-hid.js?v=202612040101";
+import { aguardandoPassagemM2052 } from "./funcoes/leituras-sem-passagem.js?v=202612040101";
+import { createLocalConnectivityController } from "./controladores/conectividade-local.js?v=202612040101";
+import { bindManifestCreationForm, bindManifestEditForm } from "./controladores/formulario-romaneio.js?v=202612040101";
+import { bindProductForm } from "./controladores/formulario-produto.js?v=202612040101";
+import { bindDalaCreationForm, bindDalaEditForm } from "./controladores/formulario-dala.js?v=202612040101";
+import { bindCsvManifestImportForm, bindPdfManifestImportForm } from "./controladores/formulario-importacao-romaneio.js?v=202612040101";
+import { bindAdministrativeForms } from "./controladores/formularios-administrativos.js?v=202612040101";
+import { bindOperationalForms } from "./controladores/formularios-operacionais.js?v=202612040101";
+import { bindPageForms } from "./controladores/formularios-telas.js?v=202612040101";
 import { el, esc } from "./funcoes/html.js";
-import { rotuloEstado } from "./funcoes/rotulos.js?v=202612030101";
-import { logFrontend, configurarTransporteLogs } from "./utilitarios/LogFrontend.js?v=202612030101";
-import { estadoErro } from "./componentes/estados.js?v=202612030101";
+import { rotuloEstado } from "./funcoes/rotulos.js?v=202612040101";
+import { logFrontend, configurarTransporteLogs } from "./utilitarios/LogFrontend.js?v=202612040101";
+import { estadoErro } from "./componentes/estados.js?v=202612040101";
 import {
   LEGACY_PAGE_IDS,
   NAV_GROUPS,
@@ -45,7 +45,7 @@ import {
   PAGE_PATHS,
   ROLE_LABELS,
   ROLE_PAGES,
-} from "./configuracaoAplicacao.js?v=202612030101";
+} from "./configuracaoAplicacao.js?v=202612040101";
 
 configurarSessaoPorAba();
 
@@ -82,45 +82,45 @@ let companyViewSignature = "";
 let sidebarPreferenceWarningReported = false;
 const registroTelas = criarRegistroTelas({
   dashboard: () =>
-    import("../telas/painel/painel.js?v=202612030101").then(({ dashboard }) => dashboard),
+    import("../telas/painel/painel.js?v=202612040101").then(({ dashboard }) => dashboard),
   manifests: () =>
-    import("../telas/romaneios/romaneios.js?v=202612030101").then(({ manifests }) => manifests),
+    import("../telas/romaneios/romaneios.js?v=202612040101").then(({ manifests }) => manifests),
   import: () =>
-    import("../telas/importar-romaneio/importar-romaneio.js?v=202612030101").then(({ importScreen }) => importScreen),
+    import("../telas/importar-romaneio/importar-romaneio.js?v=202612040101").then(({ importScreen }) => importScreen),
   division: () =>
-    import("../telas/divisao-carga/divisao-carga.js?v=202612030101").then(({ division }) => division),
+    import("../telas/divisao-carga/divisao-carga.js?v=202612040101").then(({ division }) => division),
   work: () =>
-    import("../telas/operacao/operacao.js?v=202612030101").then(({ work }) => work),
+    import("../telas/operacao/operacao.js?v=202612040101").then(({ work }) => work),
   occurrences: () =>
-    import("../telas/ocorrencias/ocorrencias.js?v=202612030101").then(({ occurrences }) => occurrences),
+    import("../telas/ocorrencias/ocorrencias.js?v=202612040101").then(({ occurrences }) => occurrences),
   products: () =>
-    import("../telas/produtos/produtos.js?v=202612030101").then(({ products }) => products),
+    import("../telas/produtos/produtos.js?v=202612040101").then(({ products }) => products),
   alerts: () =>
-    import("../telas/alertas/alertas.js?v=202612030101").then(({ alerts }) => alerts),
+    import("../telas/alertas/alertas.js?v=202612040101").then(({ alerts }) => alerts),
   settings: () =>
-    import("../telas/configuracoes/configuracoes.js?v=202612030101").then(({ settings }) => settings),
+    import("../telas/configuracoes/configuracoes.js?v=202612040101").then(({ settings }) => settings),
   dalas: () =>
-    import("../telas/dalas/dalas.js?v=202612030101").then(({ dalas }) => dalas),
+    import("../telas/dalas/dalas.js?v=202612040101").then(({ dalas }) => dalas),
   dala: () =>
-    import("../telas/visualizar-dala/visualizar-dala.js?v=202612030101").then(({ dalaView }) => dalaView),
+    import("../telas/visualizar-dala/visualizar-dala.js?v=202612040101").then(({ dalaView }) => dalaView),
   "dala-edit": () =>
-    import("../telas/editar-dala/editar-dala.js?v=202612030101").then(({ dalaEdit }) => dalaEdit),
+    import("../telas/editar-dala/editar-dala.js?v=202612040101").then(({ dalaEdit }) => dalaEdit),
   manifest: () =>
-    import("../telas/romaneio/romaneio.js?v=202612030101").then(({ manifestView }) => manifestView),
+    import("../telas/romaneio/romaneio.js?v=202612040101").then(({ manifestView }) => manifestView),
   "manifest-edit": () =>
-    import("../telas/editar-romaneio/editar-romaneio.js?v=202612030101").then(({ manifestEdit }) => manifestEdit),
+    import("../telas/editar-romaneio/editar-romaneio.js?v=202612040101").then(({ manifestEdit }) => manifestEdit),
   companies: () =>
-    import("../telas/empresas/empresas.js?v=202612030101").then(({ companies }) => companies),
+    import("../telas/empresas/empresas.js?v=202612040101").then(({ companies }) => companies),
   "master-home": () =>
-    import("../telas/painel-dallogix/painel-dallogix.js?v=202612030101").then(({ masterHome }) => masterHome),
+    import("../telas/painel-dallogix/painel-dallogix.js?v=202612040101").then(({ masterHome }) => masterHome),
   company: () =>
-    import("../telas/empresa/empresa.js?v=202612030101").then(({ company }) => company),
+    import("../telas/empresa/empresa.js?v=202612040101").then(({ company }) => company),
   users: () =>
-    import("../telas/usuarios/usuarios.js?v=202612030101").then(({ users }) => users),
+    import("../telas/usuarios/usuarios.js?v=202612040101").then(({ users }) => users),
   "error-logs": () =>
-    import("../telas/logs-erros/logs-erros.js?v=202612030101").then(({ errorLogs }) => errorLogs),
+    import("../telas/logs-erros/logs-erros.js?v=202612040101").then(({ errorLogs }) => errorLogs),
   audit: () =>
-    import("../telas/auditoria/auditoria.js?v=202612030101").then(({ auditTrail }) => auditTrail),
+    import("../telas/auditoria/auditoria.js?v=202612040101").then(({ auditTrail }) => auditTrail),
 });
 const screens = registroTelas.telas;
 const FAST_STATUS_PAGES = new Set([
@@ -428,7 +428,7 @@ const conectividadeLocal = createLocalConnectivityController({
   refreshSettingsView: () => refreshSettingsStatusView(),
   render: () => render(),
   logWarning: (...args) => logFrontend.aviso(...args),
-  serviceWorkerUrl: "/service-worker.js?v=202612030101",
+  serviceWorkerUrl: "/service-worker.js?v=202612040101",
 });
 
 function waitForDocumentStyles() {
@@ -449,13 +449,13 @@ function waitForDocumentStyles() {
 // tela que tem CSS próprio precisa garantir seu arquivo e sua versão antes do
 // primeiro render, inclusive quando a rota inicial veio de outra página.
 const SCREEN_STYLES = {
-  work: "/telas/operacao/operacao.css?v=202612030101",
-  import: "/telas/importar-romaneio/importar-romaneio.css?v=202612030101",
-  settings: "/telas/configuracoes/configuracoes.css?v=202612030101",
-  dalas: "/telas/dalas/dalas.css?v=202612030101",
-  dala: "/telas/dalas/dalas.css?v=202612030101",
-  "dala-edit": "/telas/dalas/dalas.css?v=202612030101",
-  company: "/telas/empresa/empresa.css?v=202612030101",
+  work: "/telas/operacao/operacao.css?v=202612040101",
+  import: "/telas/importar-romaneio/importar-romaneio.css?v=202612040101",
+  settings: "/telas/configuracoes/configuracoes.css?v=202612040101",
+  dalas: "/telas/dalas/dalas.css?v=202612040101",
+  dala: "/telas/dalas/dalas.css?v=202612040101",
+  "dala-edit": "/telas/dalas/dalas.css?v=202612040101",
+  company: "/telas/empresa/empresa.css?v=202612040101",
 };
 
 async function ensureScreenStyles(page) {
