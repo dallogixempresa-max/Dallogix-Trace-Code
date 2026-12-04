@@ -130,3 +130,81 @@ test("preparar numa Dala de outro PC pede confirmação e reenvia com reassign_i
   assert.match(fonte, /error\?\.serverCode !== "REASSIGN_REQUIRED" \|\| !confirmar\(error\.message\)/);
   assert.match(fonte, /prepareLoading\(\{ \.\.\.payload, reassign_installation: true \}\)/);
 });
+
+// Cascata mínima (só width de th:nth-child na tabela de romaneios) para
+// conferir as larguras do layout fixo em cada largura de tela.
+function regrasLarguraRomaneios(css, origem) {
+  const regras = [];
+  const semComentarios = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const bloco = /(@media[^{]*)\{((?:[^{}]*\{[^{}]*\})*)\s*\}|([^{}@]+)\{([^{}]*)\}/g;
+  let ordem = 0;
+  const registrar = (media, seletores, corpo) => {
+    const largura = corpo.match(/(?:^|;|\s)width:\s*([\d.]+)%\s*(!important)?/);
+    if (!largura) return;
+    for (const seletor of seletores.split(",").map((s) => s.trim())) {
+      const m = seletor.match(/^(html body )?\.manifests-table(\.has-destination)? th:nth-child\(([^)]+)\)$/);
+      if (!m) continue;
+      regras.push({
+        origem, ordem: ordem++, media,
+        destino: Boolean(m[2]), nth: m[3],
+        largura: Number(largura[1]), importante: Boolean(largura[2]),
+        especificidade: (m[2] ? 3 : 2) * 100 + (m[1] ? 3 : 1),
+      });
+    }
+  };
+  for (const m of semComentarios.matchAll(bloco)) {
+    if (m[1]) {
+      const media = m[1];
+      for (const r of m[2].matchAll(/([^{}]+)\{([^{}]*)\}/g)) registrar(media, r[1], r[2]);
+    } else {
+      registrar("", m[3], m[4]);
+    }
+  }
+  return regras;
+}
+
+function mediaAtende(media, largura) {
+  const min = media.match(/min-width:\s*(\d+)px/);
+  const max = media.match(/max-width:\s*(\d+)px/);
+  return (!min || largura >= Number(min[1])) && (!max || largura <= Number(max[1]));
+}
+
+function nthAtende(nth, coluna) {
+  const n = nth.match(/^n\+(\d+)$/);
+  return n ? coluna >= Number(n[1]) : Number(nth) === coluna;
+}
+
+function largurasColunas(regras, larguraTela, colunas, comDestino) {
+  return Array.from({ length: colunas }, (_, i) => {
+    const candidatas = regras.filter((r) => mediaAtende(r.media, larguraTela)
+      && nthAtende(r.nth, i + 1) && (!r.destino || comDestino));
+    candidatas.sort((a, b) => (a.importante - b.importante) || (a.especificidade - b.especificidade)
+      || (a.origem - b.origem) || (a.ordem - b.ordem));
+    return candidatas.at(-1)?.largura;
+  });
+}
+
+test("lista de romaneios do central (7 colunas) tem larguras que somam 100% sem mudar a do PC", async () => {
+  const central = manifestsTable([
+    { id: 1, number: "R1", status: "AGUARDANDO", destination_installation_id: 2, destination_installation_name: "PC B", origin_installation_id: 1, origin_installation_name: "PC A" },
+  ]);
+  assert.match(central, /<table class="manifests-table has-destination mobile-card-table">/);
+  assert.equal((central.match(/<th>/g) || []).length, 7);
+  const pc = manifestsTable([{ id: 1, number: "R1", status: "AGUARDANDO" }]);
+  assert.match(pc, /<table class="manifests-table mobile-card-table">/);
+
+  const regras = [
+    ...regrasLarguraRomaneios(await readFile(new URL("../interface/css/responsive.css", import.meta.url), "utf8"), 0),
+    ...regrasLarguraRomaneios(await readFile(new URL("../interface/css/consistencia.css", import.meta.url), "utf8"), 1),
+  ];
+  for (const tela of [1024, 1280, 1366, 1920]) {
+    const sete = largurasColunas(regras, tela, 7, true);
+    assert.ok(sete.every((w) => typeof w === "number" && w > 0), `${tela}px: coluna sem largura ${JSON.stringify(sete)}`);
+    const soma = sete.reduce((a, b) => a + b, 0);
+    assert.ok(Math.abs(soma - 100) < 0.5, `${tela}px: 7 colunas somam ${soma}% ${JSON.stringify(sete)}`);
+    const seis = largurasColunas(regras, tela, 6, false);
+    assert.ok(Math.abs(seis.reduce((a, b) => a + b, 0) - 100) < 0.5, `${tela}px: 6 colunas somam 100%`);
+  }
+  assert.deepEqual(largurasColunas(regras, 1366, 6, false), [16, 18, 19, 18, 14, 15], "tabela do PC inalterada");
+  assert.deepEqual(largurasColunas(regras, 1024, 6, false), [15, 16, 15, 16, 19, 19], "tabela do PC inalterada em tela média");
+});

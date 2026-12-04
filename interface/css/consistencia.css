@@ -227,4 +227,27 @@ html body .login-page {
   html body .manifests-table td:nth-child(n+5) {
     width: 19%;
   }
+
+  /* Central (7 colunas, com "Dala/PC de destino"): somam 100%. */
+  html body .manifests-table.has-destination th:nth-child(1),
+  html body .manifests-table.has-destination td:nth-child(1) {
+    width: 12%;
+  }
+
+  html body .manifests-table.has-destination th:nth-child(2),
+  html body .manifests-table.has-destination td:nth-child(2),
+  html body .manifests-table.has-destination th:nth-child(4),
+  html body .manifests-table.has-destination td:nth-child(4) {
+    width: 13%;
+  }
+
+  html body .manifests-table.has-destination th:nth-child(3),
+  html body .manifests-table.has-destination td:nth-child(3) {
+    width: 14%;
+  }
+
+  html body .manifests-table.has-destination th:nth-child(n+5),
+  html body .manifests-table.has-destination td:nth-child(n+5) {
+    width: 16%;
+  }
 }

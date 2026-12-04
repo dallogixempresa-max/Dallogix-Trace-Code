@@ -100,7 +100,9 @@ export function manifestDestination(r) {
   const origem = r.origin_installation_name && Number(r.origin_installation_id) !== Number(r.destination_installation_id)
     ? `<br><small>Criado no PC ${esc(r.origin_installation_name)}</small>`
     : (r.origin_installation_name ? "<br><small>Criado neste PC</small>" : "");
-  return `${esc(destino)}${esc(arquivado)}${origem}`;
+  // Um único elemento: no modo cartão (td em grid) o texto e o <small> não
+  // viram itens separados e a origem fica ao lado do rótulo.
+  return `<span class="manifest-destination">${esc(destino)}${esc(arquivado)}${origem}</span>`;
 }
 
 export function manifestsTable(rows) {
@@ -127,7 +129,7 @@ export function manifestsTable(rows) {
         })
         .join("")
     : '<tr><td colspan="6" class="empty-cell">Nenhum romaneio encontrado.</td></tr>';
-  return `<div class="panel table-wrap"><table class="manifests-table mobile-card-table"><thead><tr><th>Data do carregamento</th><th>Código do romaneio</th><th>Expedidor</th><th>Status</th>${showDestination ? "<th>Dala/PC de destino</th>" : ""}<th>Ações</th><th>Operação</th></tr></thead><tbody>${body}</tbody></table></div>`;
+  return `<div class="panel table-wrap"><table class="manifests-table${showDestination ? " has-destination" : ""} mobile-card-table"><thead><tr><th>Data do carregamento</th><th>Código do romaneio</th><th>Expedidor</th><th>Status</th>${showDestination ? "<th>Dala/PC de destino</th>" : ""}<th>Ações</th><th>Operação</th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
 export function deviceBadge(value) {
