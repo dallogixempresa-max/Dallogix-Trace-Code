@@ -68,6 +68,7 @@ verificar(
     str_contains($report, 'ValidadorRelatorioPublicado::contagensConferem(') && str_contains($report, '$publishedExcessCount > 0,'),
     "O Central deve validar o PDF publicado sem recontar EXCESSO que não replica.",
 );
+verificar(!str_contains($report, '$publishedVersion'), "A versão do manifesto publicado é lida só pelo validador.");
 $receiver = file_get_contents(__DIR__ . "/../servidor/api/sincronizacao/receber_relatorio_auditoria.php");
 verificar(str_contains($receiver, '"source" => "instalacao_local"'), "O manifesto recebido deve marcar a origem PC.");
 

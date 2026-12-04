@@ -192,7 +192,6 @@ if ($publishedStorageRoot !== false) {
         $publishedManifestBytes = file_get_contents($publishedManifest);
         $publishedManifestData = is_string($publishedManifestBytes) ? json_decode($publishedManifestBytes, true) : null;
         $publishedHash = hash_file("sha256", $publishedReport);
-        $publishedVersion = is_array($publishedManifestData) ? ($publishedManifestData["version"] ?? null) : null;
         $publishedByInstallation = ValidadorRelatorioPublicado::publicadoPelaInstalacao(
             is_array($publishedManifestData) ? $publishedManifestData : null,
         );
