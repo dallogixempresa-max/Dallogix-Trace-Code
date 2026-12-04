@@ -33,7 +33,12 @@ foreach (['leitor', 'LEITOR', 'contar-pelo-leitor', 'pdv'] as $valor) {
 putenv('TRACE_SCANNER_LINK_MODE=leitura_antes_do_pulso');
 confere(trace_scanner_link_mode() === 'leitura_antes_do_pulso', 'O modo do pulso continua disponível.');
 putenv('TRACE_SCANNER_LINK_MODE');
-confere(trace_scanner_link_mode() === 'sequencial', 'Sem configuração continua sequencial.');
+confere(trace_scanner_link_mode() === 'leitor', 'Sem configuração o padrão é o PDV (leitor).');
+putenv('TRACE_SCANNER_LINK_MODE=sequencial');
+confere(trace_scanner_link_mode() === 'sequencial', 'Sequencial continua disponível quando configurado.');
+putenv('TRACE_SCANNER_LINK_MODE=qualquer-coisa');
+confere(trace_scanner_link_mode() === 'leitor', 'Valor desconhecido cai no padrão PDV.');
+putenv('TRACE_SCANNER_LINK_MODE');
 
 // Contagem: só as passagens (resultados do leitor) contam.
 $db = banco();
