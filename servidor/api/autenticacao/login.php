@@ -63,13 +63,15 @@ $hashComparacao = is_array($usuario)
 $senhaValida = password_verify($password, $hashComparacao);
 
 $identidadeCentral = is_array($usuario) && $usuario["remote_user_id"] !== null;
-// Login de empresa criado no PC também consulta o Central quando ele responde:
-// se o Central já o conhece, o PC grava o vínculo e passa a obedecer ao Central.
 $contaEmpresa = is_array($usuario) && $usuario["company_id"] !== null;
 $usuarioAutenticadoCentralmente = false;
+// Login local válido de conta ainda sem vínculo (criada no PC) entra pela base
+// local, sem esperar o Central: o vínculo chega pelo instantâneo (por e-mail).
+// Só contas vinculadas, inexistentes, inativas ou com senha local inválida
+// consultam o Central.
 if (
     trace_e_instalacao_local() &&
-    ($identidadeCentral || $contaEmpresa || !$usuario || !(bool) $usuario["active"] || !$senhaValida)
+    ($identidadeCentral || !$usuario || !(bool) $usuario["active"] || !$senhaValida)
 ) {
     $autenticadorCentral = new AutenticadorContaEmpresaLocal();
     $autenticacaoCentral = $autenticadorCentral->autenticar($pdo, $email, $password);
@@ -92,6 +94,9 @@ if (
             && (
                 !$identidadeCentral
                 || ((int) ($autenticacaoCentral["http_status"] ?? 401) === 401
+                    // Conta desativada no Central não entra no PC nem com
+                    // evento local pendente.
+                    && ($autenticacaoCentral["error_code"] ?? "") !== "CONTA_INATIVA"
                     && (new RepositorioUsuariosSincronizacao($pdo))->temEventoPendente((int) $usuario["id"]))
             )
         )
@@ -119,7 +124,13 @@ if (
     !$senhaValida
 ) {
     usleep(200000);
-    responder_json(["error" => "Credenciais inválidas."], 401);
+    // Só quem sabe a senha descobre que a conta está inativa; o PC usa o
+    // código para não manter o login local de conta desativada no Central.
+    $contaInativa = is_array($usuario) && $senhaValida && !(bool) $usuario["active"];
+    responder_json([
+        "error" => "Credenciais inválidas.",
+        ...($contaInativa ? ["error_code" => "CONTA_INATIVA"] : []),
+    ], 401);
 }
 
 if (($usuario["role"] ?? "") !== "ADMIN_DALLOGIX") {

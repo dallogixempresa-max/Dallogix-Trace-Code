@@ -50,10 +50,18 @@ test("edição no PC registra só o que mudou e a versão do Central de partida"
   assert.match(trocarSenha, /remote_auth_version = remote_auth_version \+ 1/);
 });
 
-test("login de conta da empresa criada no PC também consulta o Central", () => {
-  assert.match(login, /\$contaEmpresa = is_array\(\$usuario\) && \$usuario\["company_id"\] !== null;/);
-  assert.match(login, /\(\$identidadeCentral \|\| \$contaEmpresa \|\| !\$usuario/);
+test("login local válido sem vínculo não espera o Central; conta inativa no Central não entra", () => {
+  assert.match(login, /\(\$identidadeCentral \|\| !\$usuario \|\| !\(bool\) \$usuario\["active"\] \|\| !\$senhaValida\)/);
+  assert.doesNotMatch(login, /\$identidadeCentral \|\| \$contaEmpresa \|\|/);
   assert.match(login, /temEventoPendente/);
+  assert.match(login, /\(\$autenticacaoCentral\["error_code"\] \?\? ""\) !== "CONTA_INATIVA"/);
+  assert.match(login, /\["error_code" => "CONTA_INATIVA"\]/);
+});
+
+test("Central lento, 429 ou resposta não JSON mantém o login local da conta vinculada", async () => {
+  const autenticador = await ler("servidor/src/Aplicacao/AutenticadorContaEmpresaLocal.php");
+  assert.match(autenticador, /if \(!is_array\(\$decoded\) \|\| \$status === 429 \|\| \$status >= 500\) \{\s*return \["status" => "unavailable"\];/);
+  assert.doesNotMatch(autenticador, /"http_status" => 502/);
 });
 
 test("instantâneo Central -> PC leva e aplica os logins da empresa", () => {

@@ -57,12 +57,10 @@ final class AutenticadorContaEmpresaLocal
         }
 
         $decoded = json_decode((string) $raw, true);
-        if (!is_array($decoded)) {
-            return $status >= 500
-                ? ["status" => "unavailable"]
-                : ["status" => "rejected", "http_status" => 502];
-        }
-        if ($status >= 500) {
+        // Resposta não JSON (página HTML de proxy), limite de requisições (429)
+        // ou erro do servidor não dizem nada sobre a conta: o PC mantém o login
+        // local em vez de recusar uma senha local correta.
+        if (!is_array($decoded) || $status === 429 || $status >= 500) {
             return ["status" => "unavailable"];
         }
         if ($status < 200 || $status >= 300 || ($decoded["authenticated"] ?? false) !== true) {
