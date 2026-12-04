@@ -81,8 +81,37 @@ export function criarTratadorAcoesDiagnostico({
     }
   }
 
+  const CAMPOS_FILTRO_AUDITORIA = ["from", "to", "action", "user", "entity_type", "entity_id", "equipment_code", "origin"];
+
+  async function carregarAuditoria(filtros, pagina = 1) {
+    try {
+      await store.loadAuditTrail(filtros, pagina);
+      render();
+    } catch (error) {
+      notificar(error.message);
+    }
+  }
+
+  function filtrosDoFormulario(node) {
+    const form = node.closest?.("form") || node.ownerDocument?.getElementById?.("audit-filters");
+    const filtros = {};
+    for (const campo of CAMPOS_FILTRO_AUDITORIA) {
+      const valor = form?.elements?.namedItem?.(campo)?.value;
+      if (valor !== undefined && String(valor).trim() !== "") filtros[campo] = String(valor).trim();
+    }
+    return filtros;
+  }
+
   return function tratarAcaoDiagnostico(action, node) {
     switch (action) {
+      case "audit-filter":
+        return carregarAuditoria(filtrosDoFormulario(node), 1);
+      case "audit-clear":
+        return carregarAuditoria({}, 1);
+      case "audit-page":
+        return carregarAuditoria(store.state.auditFilters || {}, Number(node.dataset.page) || 1);
+      case "audit-reload":
+        return carregarAuditoria(store.state.auditFilters || {}, store.state.auditTrailPagination?.page || 1);
       case "dead-letter-requeue":
         return tratarFilaMorta(node, "requeue");
       case "dead-letter-resolve":

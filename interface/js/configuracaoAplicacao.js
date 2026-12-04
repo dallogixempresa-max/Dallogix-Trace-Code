@@ -16,7 +16,7 @@ export const ROLE_PAGES = Object.freeze({
   ADMIN_EMPRESA: [
     "dashboard", "manifests", "manifest", "manifest-edit", "import", "division",
     "work", "occurrences", "products", "alerts", "settings",
-    "dalas", "dala", "dala-edit", "users", "error-logs",
+    "dalas", "dala", "dala-edit", "users", "error-logs", "audit",
   ],
   SUPERVISOR: [
     "dashboard", "manifests", "manifest", "manifest-edit", "import", "division",
@@ -32,7 +32,7 @@ export const NAV_GROUPS = Object.freeze([
   ["Operação", [["manifests", "Romaneios"], ["dashboard", "Dashboard"]]],
   ["Administração", [["master-home", "Visão geral"], ["companies", "Empresas"]]],
   ["Cadastros", [["products", "Produtos"], ["dalas", "Dalas"]]],
-  ["Sistema", [["settings", "Configurações"], ["error-logs", "Logs de erros"]]],
+  ["Sistema", [["settings", "Configurações"], ["error-logs", "Logs de erros"], ["audit", "Auditoria"]]],
 ]);
 
 export const PAGE_LABELS = Object.freeze({
@@ -55,6 +55,7 @@ export const PAGE_LABELS = Object.freeze({
   company: "Empresa",
   users: "Usuários",
   "error-logs": "Logs de erros",
+  audit: "Auditoria",
 });
 
 export const PAGE_PATHS = Object.freeze({
@@ -78,6 +79,7 @@ export const PAGE_PATHS = Object.freeze({
   "master-home": "/telas/painel-dallogix/painel-dallogix.html",
   users: "/telas/usuarios/usuarios.html",
   "error-logs": "/telas/logs-erros/logs-erros.html",
+  audit: "/telas/auditoria/auditoria.html",
 });
 
 export const LEGACY_PAGE_IDS = Object.freeze({

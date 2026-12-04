@@ -505,6 +505,9 @@ export class ArmazenamentoTrace {
   async loadTechnicalDiagnostics() {
     return this.obterServicoObservabilidade().loadTechnicalDiagnostics();
   }
+  async loadAuditTrail(filters, page) {
+    return this.obterServicoObservabilidade().loadAuditTrail(filters, page);
+  }
   updateEquipment(data) {
     return this.servicoDalas.update(data);
   }

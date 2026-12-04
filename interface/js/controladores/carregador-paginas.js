@@ -48,6 +48,7 @@ export function criarCarregadorPaginas({
     dala: () => [carregarDetalheDala(idDaConsulta())],
     "dala-edit": () => [store.loadEquipment(idDaConsulta())],
     "error-logs": () => [store.loadErrorLogs(), store.loadTechnicalDiagnostics()],
+    audit: () => [store.loadAuditTrail()],
     users: () => [store.loadUsers()],
   };
 
