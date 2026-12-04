@@ -6,6 +6,7 @@ declare(strict_types=1);
 // de fila seguem o mesmo público da tela (sem SUPERVISOR).
 
 require_once __DIR__ . "/../servidor/src/Aplicacao/ResumoFilaSincronizacaoPc.php";
+require_once __DIR__ . "/../servidor/src/Aplicacao/DiagnosticoLocalPcIndustrial.php";
 
 use App\Aplicacao\ResumoFilaSincronizacaoPc as Resumo;
 
@@ -25,11 +26,11 @@ $pc->exec("INSERT INTO fila_sincronizacao (company_id, status, last_error, creat
     (7, 'ENVIADO', NULL, '2026-12-01 08:00:00'),
     (7, 'PENDENTE', NULL, '2026-12-01 09:00:00'),
     (7, 'ERRO', 'HTTP 422: Evento de sincronização inválido.', '2026-12-01 09:30:00'),
-    (7, 'PROCESSANDO', NULL, '2026-12-01 10:00:00'),
-    (8, 'ERRO', 'outra empresa', '2026-11-01 10:00:00')");
-$pc->exec("INSERT INTO sync_dead_letter_queue (company_id, resolved_at) VALUES (7, NULL), (7, '2026-12-01'), (8, NULL)");
+    (7, 'PROCESSANDO', NULL, '2026-12-01 10:00:00')");
+$pc->exec("INSERT INTO sync_dead_letter_queue (company_id, resolved_at) VALUES (7, NULL), (7, '2026-12-01')");
 $pc->exec("INSERT INTO instalacoes_locais (id, last_remote_sync_error) VALUES (1, NULL)");
-$summary = Resumo::coletar($pc, 7);
+// Mesmo cálculo do heartbeat (1 PC = 1 empresa): resumo único da fila local.
+$summary = Resumo::doResumoLocal(\App\Aplicacao\DiagnosticoLocalPcIndustrial::resumoFila($pc));
 verificar($summary["pending"] === 1 && $summary["processing"] === 1 && $summary["errors"] === 1, "Contagens da fila do PC incorretas.");
 verificar($summary["dead_letter"] === 1, "A fila morta não resolvida da empresa deve ser contada.");
 verificar($summary["oldest_at"] === "2026-12-01 09:00:00", "O evento mais antigo pendente deve ser informado.");
@@ -58,7 +59,8 @@ verificar($pcs[1]["sync_queue"] === null, "PC antigo aparece sem resumo, sem fal
 // 4) Integração: PC envia, Central grava, Painel técnico exibe, APIs alinhadas à tela.
 $root = __DIR__ . "/..";
 $remota = file_get_contents("{$root}/servidor/src/Aplicacao/ServicoSincronizacaoRemota.php");
-verificar(str_contains($remota, "ResumoFilaSincronizacaoPc::coletar(\$this->connection, \$companyId)") && str_contains($remota, '"sync_queue" => $syncQueue'), "O heartbeat do PC deve levar o resumo da fila.");
+verificar(str_contains($remota, '$syncQueue = ResumoFilaSincronizacaoPc::doResumoLocal($diagnostic["sync"]);') && str_contains($remota, '"sync_queue" => $syncQueue'), "O heartbeat do PC deve levar o resumo da fila.");
+verificar(!str_contains($remota, "ResumoFilaSincronizacaoPc::coletar("), "O heartbeat não agrega a fila duas vezes.");
 $instalacao = file_get_contents("{$root}/servidor/api/sincronizacao/sincronizacao_instalacao.php");
 verificar(preg_match('/ResumoFilaSincronizacaoPc::normalizar\(\$industrialPc\["sync_queue"\] \?\? null\);\s*if \(\$pcSyncQueue !== null\) \{\s*\$pcDetails\["sync_queue"\] = \$pcSyncQueue;/', $instalacao) === 1, "O Central deve gravar o resumo nos detalhes do PC.");
 $diagnostico = file_get_contents("{$root}/servidor/api/sistema/diagnostico.php");

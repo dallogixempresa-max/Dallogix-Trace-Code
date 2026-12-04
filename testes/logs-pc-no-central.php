@@ -38,6 +38,22 @@ $pc->exec("INSERT INTO instalacoes_locais VALUES (1, '2026-12-01 10:05:00', 'Cen
 
 $summary = DiagnosticoLocalPcIndustrial::resumoFila($pc);
 verificar($summary["pending"] === 2, "Pendentes = PENDENTE + PROCESSANDO.");
+verificar($summary["processing"] === 1, "PROCESSANDO separado.");
+// Um único resumo alimenta os dois campos do heartbeat com os mesmos números.
+require_once __DIR__ . "/../servidor/src/Aplicacao/ResumoFilaSincronizacaoPc.php";
+$syncQueue = \App\Aplicacao\ResumoFilaSincronizacaoPc::doResumoLocal($summary);
+verificar($syncQueue["pending"] + $syncQueue["processing"] === $summary["pending"] && $syncQueue["errors"] === $summary["errors"]
+    && $syncQueue["dead_letter"] === $summary["dead_letter"] && $syncQueue["last_error"] === $summary["last_error"]
+    && $syncQueue["last_remote_sync_error"] === $summary["last_sync_error"], "sync_queue e local_queue têm os mesmos números.");
+// Heartbeat a cada ~1 s: o resumo é reaproveitado dentro do intervalo.
+$cacheFile = sys_get_temp_dir() . "/trace-resumo-fila-teste-" . bin2hex(random_bytes(4)) . ".json";
+$first = DiagnosticoLocalPcIndustrial::resumoFilaEmCache($pc, $cacheFile, 1000);
+$pc->exec("INSERT INTO fila_sincronizacao VALUES (5, 1, 'PENDENTE', NULL, '2026-12-01 10:04:00')");
+verificar(DiagnosticoLocalPcIndustrial::resumoFilaEmCache($pc, $cacheFile, 1005) === $first, "Resumo reaproveitado dentro do intervalo.");
+verificar(DiagnosticoLocalPcIndustrial::resumoFilaEmCache($pc, $cacheFile, 1000 + DiagnosticoLocalPcIndustrial::INTERVALO_RESUMO_FILA_SEGUNDOS)["pending"] === 3,
+    "Resumo recalculado depois do intervalo.");
+@unlink($cacheFile);
+$pc->exec("DELETE FROM fila_sincronizacao WHERE id = 5");
 verificar($summary["errors"] === 1, "Erros da fila local.");
 verificar($summary["dead_letter"] === 1, "Fila morta sem resolução.");
 verificar($summary["oldest_at"] === "2026-12-01 10:01:00", "Mais antigo pendente.");
@@ -142,7 +158,7 @@ verificar(str_contains($endpoint, '$pcDetails["local_queue"]'), "Resumo fica nos
 verificar(str_contains($endpoint, '->receber('), "Heartbeat precisa receber os logs do PC.");
 verificar(str_contains($endpoint, '"error_log_cursor" => $errorLogCursor'), "Instantâneo precisa informar o cursor de logs.");
 $service = (string) file_get_contents(__DIR__ . "/../servidor/src/Aplicacao/ServicoSincronizacaoRemota.php");
-verificar(str_contains($service, 'DiagnosticoLocalPcIndustrial::resumoFila('), "PC precisa enviar o resumo da fila.");
+verificar(str_contains($service, 'DiagnosticoLocalPcIndustrial::resumoFilaEmCache('), "PC precisa enviar o resumo da fila.");
 verificar(str_contains($service, 'DiagnosticoLocalPcIndustrial::logsParaEnvio('), "PC precisa enviar os logs.");
 verificar(str_contains($service, 'array_key_exists("error_log_cursor", $snapshot)'), "Central antigo (sem cursor) não recebe logs.");
 verificar(str_contains($service, '$this->enviarSinalDeVidaAposFalha('), "Falha de sincronização precisa chegar ao Central.");

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Aplicacao;
 
 use PDO;
-use Throwable;
 
 /**
  * Resumo da fila PC→Central enviado no heartbeat do PC industrial.
@@ -17,56 +16,24 @@ final class ResumoFilaSincronizacaoPc
 {
     private const LIMITE_TEXTO = 300;
 
-    /** PC: coleta o resumo da fila local de uma empresa. */
-    public static function coletar(PDO $connection, int $companyId): array
+    /**
+     * PC: o mesmo resumo enviado em industrial_pc.sync (DiagnosticoLocalPcIndustrial),
+     * no formato de sync_queue. Um só cálculo por heartbeat: as telas do Central
+     * não mostram números diferentes para a mesma fila.
+     *
+     * @param array<string,mixed> $local
+     */
+    public static function doResumoLocal(array $local): array
     {
-        $statement = $connection->prepare(
-            "SELECT SUM(CASE WHEN status = 'PENDENTE' THEN 1 ELSE 0 END) AS pending,
-                    SUM(CASE WHEN status = 'PROCESSANDO' THEN 1 ELSE 0 END) AS processing,
-                    SUM(CASE WHEN status = 'ERRO' THEN 1 ELSE 0 END) AS errors,
-                    MIN(CASE WHEN status IN ('PENDENTE', 'PROCESSANDO', 'ERRO') THEN created_at END) AS oldest_at
-             FROM fila_sincronizacao WHERE company_id = :company_id",
-        );
-        $statement->execute(["company_id" => $companyId]);
-        $row = $statement->fetch(PDO::FETCH_ASSOC) ?: [];
-
-        $lastError = $connection->prepare(
-            "SELECT last_error FROM fila_sincronizacao
-             WHERE company_id = :company_id AND status = 'ERRO' AND last_error IS NOT NULL
-             ORDER BY id DESC LIMIT 1",
-        );
-        $lastError->execute(["company_id" => $companyId]);
-
-        $deadLetter = 0;
-        try {
-            $dead = $connection->prepare(
-                "SELECT COUNT(*) FROM sync_dead_letter_queue
-                 WHERE company_id = :company_id AND resolved_at IS NULL",
-            );
-            $dead->execute(["company_id" => $companyId]);
-            $deadLetter = (int) $dead->fetchColumn();
-        } catch (Throwable) {
-            // Instalação sem a tabela legada: segue sem a contagem.
-        }
-
-        $remoteError = null;
-        try {
-            $remote = $connection->query(
-                "SELECT last_remote_sync_error FROM instalacoes_locais WHERE id = 1 LIMIT 1",
-            );
-            $remoteError = $remote === false ? null : $remote->fetchColumn();
-        } catch (Throwable) {
-            $remoteError = null;
-        }
-
+        $processing = (int) ($local["processing"] ?? 0);
         return self::normalizar([
-            "pending" => (int) ($row["pending"] ?? 0),
-            "processing" => (int) ($row["processing"] ?? 0),
-            "errors" => (int) ($row["errors"] ?? 0),
-            "dead_letter" => $deadLetter,
-            "oldest_at" => $row["oldest_at"] ?? null,
-            "last_error" => $lastError->fetchColumn() ?: null,
-            "last_remote_sync_error" => $remoteError ?: null,
+            "pending" => max(0, (int) ($local["pending"] ?? 0) - $processing),
+            "processing" => $processing,
+            "errors" => (int) ($local["errors"] ?? 0),
+            "dead_letter" => (int) ($local["dead_letter"] ?? 0),
+            "oldest_at" => $local["oldest_at"] ?? null,
+            "last_error" => $local["last_error"] ?? null,
+            "last_remote_sync_error" => $local["last_sync_error"] ?? null,
         ]) ?? [];
     }
 

@@ -589,9 +589,14 @@ final class ServicoSincronizacaoRemota
             ? round(((float) $diskFree / (float) $diskTotal) * 100, 2)
             : null;
         // [filas-logs] Resumo da fila local e logs de erro novos para o Central.
+        // Um único resumo da fila (só linhas abertas, recalculado no máximo a
+        // cada INTERVALO_RESUMO_FILA_SEGUNDOS) alimenta industrial_pc.sync e
+        // sync_queue, para as telas do Central não divergirem.
         $diagnostic = [];
+        $syncQueue = null;
         try {
-            $diagnostic["sync"] = DiagnosticoLocalPcIndustrial::resumoFila($this->connection);
+            $diagnostic["sync"] = DiagnosticoLocalPcIndustrial::resumoFilaEmCache($this->connection);
+            $syncQueue = ResumoFilaSincronizacaoPc::doResumoLocal($diagnostic["sync"]);
         } catch (Throwable) {
         }
         $errorLogs = null;
@@ -604,13 +609,6 @@ final class ServicoSincronizacaoRemota
         }
         // [/filas-logs]
 
-        // --- relatorios-config: fila PC→Central visível no Central ---
-        try {
-            $syncQueue = ResumoFilaSincronizacaoPc::coletar($this->connection, $companyId);
-        } catch (Throwable) {
-            $syncQueue = null;
-        }
-        // --- fim relatorios-config ---
         $this->solicitarDados(
             rtrim($centralUrl, "/") . "/api/sincronizacao_instalacao.php",
             $token,

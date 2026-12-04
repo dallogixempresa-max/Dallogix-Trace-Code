@@ -19,11 +19,47 @@ final class DiagnosticoLocalPcIndustrial
     /** Na primeira vez (ou com o banco do PC recriado) só os logs mais recentes sobem. */
     public const HISTORICO_INICIAL = 20;
 
-    /** @return array<string,mixed> */
+    /** O heartbeat roda a cada ~1 s; o resumo da fila é recalculado no máximo a cada N segundos. */
+    public const INTERVALO_RESUMO_FILA_SEGUNDOS = 15;
+
+    /**
+     * Resumo único da fila PC→Central para o heartbeat, reaproveitado por até
+     * INTERVALO_RESUMO_FILA_SEGUNDOS entre processos do sync_worker (cada ciclo
+     * é um processo novo), para não agregar a fila a cada segundo na operação.
+     *
+     * @return array<string,mixed>
+     */
+    public static function resumoFilaEmCache(PDO $connection, ?string $cacheFile = null, ?int $now = null): array
+    {
+        $cacheFile ??= rtrim(sys_get_temp_dir(), "/") . "/trace-resumo-fila-pc.json";
+        $now ??= time();
+        $cached = @file_get_contents($cacheFile);
+        $decoded = is_string($cached) ? json_decode($cached, true) : null;
+        if (is_array($decoded) && is_array($decoded["summary"] ?? null)
+            && is_int($decoded["at"] ?? null)
+            && $now - $decoded["at"] >= 0 && $now - $decoded["at"] < self::INTERVALO_RESUMO_FILA_SEGUNDOS) {
+            return $decoded["summary"];
+        }
+        $summary = self::resumoFila($connection);
+        $temporary = $cacheFile . "." . getmypid() . ".tmp";
+        if (@file_put_contents($temporary, json_encode(["at" => $now, "summary" => $summary])) !== false) {
+            @rename($temporary, $cacheFile);
+        }
+        return $summary;
+    }
+
+    /**
+     * Resumo da fila local. "pending" soma PENDENTE e PROCESSANDO; "processing"
+     * separa PROCESSANDO. Usa só as linhas abertas (índice de status), nunca o
+     * histórico ENVIADO.
+     *
+     * @return array<string,mixed>
+     */
     public static function resumoFila(PDO $connection): array
     {
         $summary = [
             "pending" => 0,
+            "processing" => 0,
             "errors" => 0,
             "dead_letter" => 0,
             "oldest_at" => null,
@@ -35,12 +71,14 @@ final class DiagnosticoLocalPcIndustrial
             $queue = $connection->query(
                 "SELECT
                     SUM(CASE WHEN status IN ('PENDENTE', 'PROCESSANDO') THEN 1 ELSE 0 END) AS pending,
+                    SUM(CASE WHEN status = 'PROCESSANDO' THEN 1 ELSE 0 END) AS processing,
                     SUM(CASE WHEN status = 'ERRO' THEN 1 ELSE 0 END) AS errors,
                     MIN(created_at) AS oldest_at
                  FROM fila_sincronizacao
                  WHERE status IN ('PENDENTE', 'PROCESSANDO', 'ERRO')",
             )->fetch(PDO::FETCH_ASSOC) ?: [];
             $summary["pending"] = (int) ($queue["pending"] ?? 0);
+            $summary["processing"] = (int) ($queue["processing"] ?? 0);
             $summary["errors"] = (int) ($queue["errors"] ?? 0);
             $summary["oldest_at"] = $queue["oldest_at"] ?? null;
             $lastError = $connection->query(
