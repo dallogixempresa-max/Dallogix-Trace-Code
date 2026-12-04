@@ -12,6 +12,7 @@ require_once __DIR__ . "/../../src/Persistencia/RepositorioConfirmacaoFilaCentra
 require_once __DIR__ . "/../../src/Persistencia/RepositorioLogsErrosPcIndustrial.php";
 require_once __DIR__ . "/../../src/Aplicacao/ResumoFilaSincronizacaoPc.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioConfiguracoesEmpresaSincronizadas.php";
+require_once __DIR__ . "/../../src/Aplicacao/PainelTecnicoCentral.php";
 
 if (trace_e_instalacao_local()) {
     responder_json(["error" => "Endpoint disponível somente no servidor central."], 403);
@@ -59,6 +60,9 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     ];
                 }
             }
+            // Versão do PC e causa do heartbeat ERRO (campos opcionais de PCs
+            // novos; PC antigo não envia). A fila do PC fica no bloco abaixo.
+            $pcDetails = App\Aplicacao\PainelTecnicoCentral::complementarDetalhesPc($pcDetails, $industrialPc);
             // relatorios-config: resumo da fila PC→Central (PC antigo não envia).
             $pcSyncQueue = App\Aplicacao\ResumoFilaSincronizacaoPc::normalizar($industrialPc["sync_queue"] ?? null);
             if ($pcSyncQueue !== null) {
@@ -145,13 +149,26 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             continue;
         }
         $remoteEquipmentId = filter_var($heartbeat["remote_equipment_id"] ?? null, FILTER_VALIDATE_INT);
+        // Frescor informado pelo PC: idade do último sinal do dispositivo no
+        // relógio do próprio PC. Fica só nos detalhes (informativo); o PC já
+        // rebaixa ONLINE vencido para OFFLINE. last_seen_at continua NOW(3)
+        // para não mudar a disponibilidade usada pelos comandos da operação.
+        $ageMs = filter_var(
+            $heartbeat["age_ms"] ?? null,
+            FILTER_VALIDATE_INT,
+            ["options" => ["min_range" => 0]],
+        );
         $equipmentCode = trim((string) ($heartbeat["equipment_code"] ?? ""));
+        $normalizedDetails = App\Aplicacao\DetalhesHeartbeatInstalacao::normalizar(
+            $deviceType,
+            $status,
+            $heartbeat["details"] ?? null,
+        );
+        if ($ageMs !== false && $ageMs !== null) {
+            $normalizedDetails["device_age_ms"] = min((int) $ageMs, 2_592_000_000);
+        }
         $details = json_encode(
-            App\Aplicacao\DetalhesHeartbeatInstalacao::normalizar(
-                $deviceType,
-                $status,
-                $heartbeat["details"] ?? null,
-            ),
+            $normalizedDetails,
             JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR,
         );
         $upsert->execute([

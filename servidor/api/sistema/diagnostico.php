@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioConfirmacaoFilaCentral.php";
-require_once __DIR__ . "/../../src/Aplicacao/ResumoFilaSincronizacaoPc.php";
+require_once __DIR__ . "/../../src/Aplicacao/PainelTecnicoCentral.php";
+
+use App\Aplicacao\PainelTecnicoCentral;
 
 exigir_metodo_http(["GET"]);
 // Mesmo público da tela (Painel técnico): Master e administrador da empresa.
@@ -38,21 +40,59 @@ $devices = $pdo->prepare(
      ORDER BY d.device_type",
 );
 $devices->execute($companyParams);
+$deviceRows = $devices->fetchAll();
+$centralInstallation = !trace_e_instalacao_local();
+$deviceSignalLimit = limite_sinal_monitoramento_segundos(
+    max(limite_sinal_clp_segundos(), limite_sinal_scanner_segundos()),
+);
+if ($centralInstallation) {
+    // No Central a tabela dispositivos fica vazia: o estado de CLP, leitor e
+    // sensor de cada Dala chega pelo heartbeat dos PCs em status_dispositivos.
+    $centralDeviceWhere = $companyId === null ? "" : " WHERE e.company_id = :company_id";
+    $centralDevices = $pdo->prepare(
+        "SELECT e.id AS equipment_id, e.name AS equipment_name, e.equipment_code,
+                s.device_type, s.status, s.last_seen_at,
+                CASE WHEN s.last_seen_at IS NULL THEN NULL
+                     ELSE TIMESTAMPDIFF(SECOND, s.last_seen_at, NOW(3)) END AS age_seconds
+         FROM status_dispositivos s
+         JOIN equipamentos e ON e.id = s.equipment_id{$centralDeviceWhere}
+         ORDER BY e.equipment_code, e.id, s.device_type LIMIT 500",
+    );
+    $centralDevices->execute($companyParams);
+    $deviceRows = PainelTecnicoCentral::dispositivosPorDala($centralDevices->fetchAll(), $deviceSignalLimit);
+}
 
 $equipmentWhere = $companyId === null ? "" : " WHERE e.company_id = :company_id";
 $commands = $pdo->prepare(
-    "SELECT c.id, c.command, c.status, c.requested_at, c.completed_at, c.response_message
+    "SELECT c.id, c.command, c.status, c.requested_at, c.completed_at, c.response_message,
+            c.equipment_id, e.name AS equipment_name, e.equipment_code
      FROM solicitacoes_comandos_clp c
      JOIN equipamentos e ON e.id = c.equipment_id{$equipmentWhere}
      ORDER BY c.id DESC LIMIT 10",
 );
 $commands->execute($companyParams);
+$commandRows = $commands->fetchAll();
+if ($centralInstallation && $companyId !== null) {
+    // Comandos dados no PC (caminho normal da operação) chegam ao Central só
+    // como eventos COMANDO_CLP_* em logs_auditoria; entram no resumo junto
+    // com os comandos que nasceram no Central. Só no escopo de uma empresa e
+    // numa janela de 7 dias (índice company_id, created_at): no escopo Master
+    // a consulta varreria logs_auditoria inteira.
+    $equipmentList = $pdo->prepare(
+        "SELECT e.id, e.company_id, e.name, e.equipment_code FROM equipamentos e WHERE e.company_id = :company_id",
+    );
+    $equipmentList->execute($companyParams);
+    $equipmentsById = [];
+    foreach ($equipmentList->fetchAll() as $equipment) {
+        $equipmentsById[(int) $equipment["id"]] = $equipment;
+    }
+    $commandRows = PainelTecnicoCentral::mesclarComandos(
+        $commandRows,
+        PainelTecnicoCentral::carregarComandosDosPcs($pdo, $companyId, $equipmentsById, 30, 7),
+        10,
+    );
+}
 
-$industrialPcTableAvailable = (bool) $pdo->query(
-    "SELECT 1 FROM information_schema.tables
-     WHERE table_schema = DATABASE() AND table_name = 'status_pc_industrial'
-     LIMIT 1",
-)->fetchColumn();
 $errorWhere = $companyId === null ? "1=1" : "l.company_id = :company_id";
 $errors = $pdo->prepare(
     "SELECT l.id, l.origem, l.mensagem, l.criado_em
@@ -71,20 +111,26 @@ if ($companyId !== null) {
     $installation = $installationQuery->fetch() ?: null;
 }
 
-$industrialPc = null;
+// Lista única de PCs do Central: status, disco, versão e fila (sync_queue do
+// heartbeat) por PC/Dala. Alimenta o cartão de disco e a fila de cada PC.
+$industrialPcSummary = null;
 if ($companyId !== null && !trace_e_instalacao_local()) {
-    if ($industrialPcTableAvailable) {
-        $industrialPcQuery = $pdo->prepare(
-            "SELECT status, last_seen_at, details,
-                    CASE WHEN status = 'ONLINE'
-                           AND last_seen_at >= DATE_SUB(NOW(3), INTERVAL 30 SECOND)
-                         THEN 1 ELSE 0 END AS online
-             FROM status_pc_industrial
-             WHERE company_id = :company_id LIMIT 1",
-        );
-        $industrialPcQuery->execute(["company_id" => $companyId]);
-        $industrialPc = $industrialPcQuery->fetch() ?: null;
-    }
+    // Status, disco e versão por PC/Dala (instalacoes_industriais). A tabela
+    // legada status_pc_industrial tem uma linha por empresa e é sobrescrita
+    // pelo heartbeat de qualquer PC; não serve com 2 ou mais Dalas.
+    $pcSignalLimitSeconds = max(5, min(300, (int) (getenv("HEALTH_DEVICE_STALE_SECONDS") ?: 30)));
+    $industrialPcsQuery = $pdo->prepare(
+        "SELECT p.id, p.name, p.equipment_id, e.name AS equipment_name, e.equipment_code,
+                p.status, p.last_seen_at, p.details,
+                CASE WHEN p.last_seen_at IS NULL THEN NULL
+                     ELSE TIMESTAMPDIFF(SECOND, p.last_seen_at, NOW(3)) END AS age_seconds
+         FROM instalacoes_industriais p
+         LEFT JOIN equipamentos e ON e.id = p.equipment_id AND e.company_id = p.company_id
+         WHERE p.company_id = :company_id AND p.sync_token_hash IS NOT NULL AND p.archived_at IS NULL
+         ORDER BY e.equipment_code, p.id",
+    );
+    $industrialPcsQuery->execute(["company_id" => $companyId]);
+    $industrialPcSummary = PainelTecnicoCentral::resumirPcs($industrialPcsQuery->fetchAll(), $pcSignalLimitSeconds);
 }
 
 // [filas-logs] Situação de cada PC/Dala da empresa no Central: fila
@@ -104,7 +150,7 @@ if ($companyId !== null && !trace_e_instalacao_local()) {
 // --- relatorios-config: fila de sincronização e fila morta no Painel técnico ---
 $queueRecent = [];
 $deadLetter = [];
-$industrialPcs = [];
+$industrialPcs = $industrialPcSummary["pcs"] ?? [];
 if ($companyId !== null) {
     $queueRecentQuery = $pdo->prepare(
         "SELECT id, aggregate_type, aggregate_id, status, attempts, last_error, available_at, created_at
@@ -127,11 +173,8 @@ if ($companyId !== null) {
     } catch (Throwable $exception) {
         $deadLetter = [];
     }
-    if (!trace_e_instalacao_local()) {
-        // No Central, a fila local é Central→PC; a fila PC→Central de cada
-        // Dala chega no heartbeat do PC.
-        $industrialPcs = App\Aplicacao\ResumoFilaSincronizacaoPc::listarPorInstalacao($pdo, $companyId);
-    }
+    // No Central, a fila local é Central→PC; a fila PC→Central de cada Dala
+    // chega no heartbeat do PC e já vem em $industrialPcs (resumirPcs).
 }
 // --- fim relatorios-config ---
 
@@ -157,26 +200,21 @@ $disk = [
     "online" => !$companyUsesRemotePc,
     "last_seen_at" => null,
 ];
-if ($industrialPc !== null) {
-    $pcDetails = is_string($industrialPc["details"] ?? null)
-        ? json_decode($industrialPc["details"], true)
-        : [];
-    $pcDisk = is_array($pcDetails) && is_array($pcDetails["disk"] ?? null)
-        ? $pcDetails["disk"]
-        : [];
-    $pcFreeBytes = isset($pcDisk["free_bytes"]) ? (int) $pcDisk["free_bytes"] : null;
-    $pcTotalBytes = isset($pcDisk["total_bytes"]) ? (int) $pcDisk["total_bytes"] : null;
+if ($industrialPcSummary !== null) {
+    // O cartão de disco mostra o pior caso (menor espaço livre) entre os PCs;
+    // a lista industrial_pcs traz cada PC/Dala separadamente.
+    $worstDisk = $industrialPcSummary["disk"] ?? null;
     $disk = [
         "scope" => "pc_industrial",
-        "free_bytes" => $pcFreeBytes,
-        "total_bytes" => $pcTotalBytes,
-        "used_bytes" => $pcFreeBytes !== null && $pcTotalBytes !== null
-            ? max(0, $pcTotalBytes - $pcFreeBytes)
-            : null,
-        "free_percent" => isset($pcDisk["free_percent"]) ? (float) $pcDisk["free_percent"] : null,
-        "online" => (bool) $industrialPc["online"],
-        "status" => $industrialPc["status"],
-        "last_seen_at" => $industrialPc["last_seen_at"],
+        "free_bytes" => $worstDisk["free_bytes"] ?? null,
+        "total_bytes" => $worstDisk["total_bytes"] ?? null,
+        "used_bytes" => $worstDisk["used_bytes"] ?? null,
+        "free_percent" => $worstDisk["free_percent"] ?? null,
+        "online" => $industrialPcSummary["online"],
+        "status" => $industrialPcSummary["status"],
+        "last_seen_at" => $industrialPcSummary["last_seen_at"],
+        "equipment_name" => $worstDisk["equipment_name"] ?? null,
+        "pc_count" => count($industrialPcSummary["pcs"]),
     ];
 }
 
@@ -191,8 +229,8 @@ json_response([
             "errors" => (int) ($queueRow["errors"] ?? 0),
             "oldest_at" => $queueRow["oldest_at"] ?? null,
         ],
-        "devices" => $devices->fetchAll(),
-        "commands" => $commands->fetchAll(),
+        "devices" => $deviceRows,
+        "commands" => $commandRows,
         "errors" => $errors->fetchAll(),
         "installation" => $installation,
         // [filas-logs] A tela de logs distingue log do próprio PC de log do Central.

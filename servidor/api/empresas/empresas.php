@@ -563,13 +563,22 @@ $availableStatusTables = array_fill_keys($availableStatusTables, true);
 $industrialInstallationsTableAvailable = isset($availableStatusTables["instalacoes_industriais"]);
 $legacyIndustrialPcTableAvailable = isset($availableStatusTables["status_pc_industrial"]);
 $pcSignalLimitSeconds = max(5, min(300, (int) (getenv("HEALTH_DEVICE_STALE_SECONDS") ?: 30)));
+// Status dos PCs da empresa (1 PC por Dala): degradado se QUALQUER PC ativo
+// estiver com erro ou sem sinal; ONLINE só com todos os PCs ativos online.
+$industrialPcRollupSql = static function (string $companyColumn) use ($pcSignalLimitSeconds): string {
+    $fresh = "p.last_seen_at >= DATE_SUB(NOW(3), INTERVAL {$pcSignalLimitSeconds} SECOND)";
+    $active = "p.sync_token_hash IS NOT NULL AND p.equipment_id IS NOT NULL";
+    return "(SELECT CASE
+           WHEN EXISTS (SELECT 1 FROM instalacoes_industriais p WHERE p.company_id = {$companyColumn}
+                        AND {$active} AND p.status = 'ERRO' AND {$fresh}) THEN 'ERRO'
+           WHEN EXISTS (SELECT 1 FROM instalacoes_industriais p WHERE p.company_id = {$companyColumn}
+                        AND {$active} AND NOT (p.status = 'ONLINE' AND {$fresh})) THEN 'OFFLINE'
+           WHEN EXISTS (SELECT 1 FROM instalacoes_industriais p WHERE p.company_id = {$companyColumn}
+                        AND p.status = 'ONLINE' AND {$fresh}) THEN 'ONLINE'
+           ELSE 'DESCONHECIDO' END)";
+};
 $industrialPcStatusSelect = $industrialInstallationsTableAvailable
-    ? "(SELECT CASE
-           WHEN EXISTS (SELECT 1 FROM instalacoes_industriais p WHERE p.company_id = empresas.id
-                        AND p.status = 'ONLINE' AND p.last_seen_at >= DATE_SUB(NOW(3), INTERVAL {$pcSignalLimitSeconds} SECOND)) THEN 'ONLINE'
-           WHEN EXISTS (SELECT 1 FROM instalacoes_industriais p WHERE p.company_id = empresas.id AND p.status = 'ERRO') THEN 'ERRO'
-           WHEN EXISTS (SELECT 1 FROM instalacoes_industriais p WHERE p.company_id = empresas.id AND p.sync_token_hash IS NOT NULL) THEN 'OFFLINE'
-           ELSE 'DESCONHECIDO' END)"
+    ? $industrialPcRollupSql("empresas.id")
     : ($legacyIndustrialPcTableAvailable
         ? "(SELECT s.status FROM status_pc_industrial s WHERE s.company_id = empresas.id LIMIT 1)"
         : "NULL");
@@ -697,12 +706,7 @@ $empresas = $pdo->prepare(
             (SELECT l.status FROM licencas l WHERE l.company_id = c.id ORDER BY l.id DESC LIMIT 1) AS license_status,
             (SELECT l.blocked_reason FROM licencas l WHERE l.company_id = c.id ORDER BY l.id DESC LIMIT 1) AS license_reason,
             " . ($industrialInstallationsTableAvailable
-                ? "(SELECT CASE
-                       WHEN EXISTS (SELECT 1 FROM instalacoes_industriais p WHERE p.company_id = c.id
-                                    AND p.status = 'ONLINE' AND p.last_seen_at >= DATE_SUB(NOW(3), INTERVAL {$pcSignalLimitSeconds} SECOND)) THEN 'ONLINE'
-                       WHEN EXISTS (SELECT 1 FROM instalacoes_industriais p WHERE p.company_id = c.id AND p.status = 'ERRO') THEN 'ERRO'
-                       WHEN EXISTS (SELECT 1 FROM instalacoes_industriais p WHERE p.company_id = c.id AND p.sync_token_hash IS NOT NULL) THEN 'OFFLINE'
-                       ELSE 'DESCONHECIDO' END)"
+                ? $industrialPcRollupSql("c.id")
                 : ($legacyIndustrialPcTableAvailable
                     ? "(SELECT s.status FROM status_pc_industrial s WHERE s.company_id = c.id LIMIT 1)"
                     : "NULL")) . " AS industrial_pc_reported_status,
