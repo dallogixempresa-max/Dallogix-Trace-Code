@@ -162,4 +162,30 @@ export class ServicoObservabilidade {
     return this.state.technicalDiagnostics;
   }
 
+  /** Trilha de auditoria da empresa, paginada e filtrada no servidor. */
+  async loadAuditTrail(filters = this.state.auditFilters || {}, page = 1) {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters || {})) {
+      if (value !== undefined && value !== null && String(value).trim() !== "") params.set(key, String(value).trim());
+    }
+    params.set("page", String(Math.max(1, Number(page) || 1)));
+    const response = await this.api.fetch(`/api/auditoria.php?${params.toString()}`);
+    const result = await this.jsonResponse(response, "Não foi possível carregar a auditoria.");
+    this.state.auditFilters = { ...(filters || {}) };
+    this.state.auditTrail = Array.isArray(result.data) ? result.data : [];
+    this.state.auditTrailPagination = result.pagination || { page: 1, pages: 1, total: this.state.auditTrail.length };
+    return this.state.auditTrail;
+  }
+
+  /** Resolve ou reenfileira um evento da fila morta (acao: "resolve" | "requeue"). */
+  async tratarFilaMorta(id, acao, observacao) {
+    const response = await this.api.fetch("/api/sync_dead_letter.php", {
+      method: "PATCH",
+      headers: this.jsonHeaders(),
+      body: JSON.stringify({ id: Number(id), action: acao, resolution_note: observacao }),
+    });
+    const result = await this.jsonResponse(response, "Não foi possível tratar o evento da fila morta.");
+    return result.data || null;
+  }
+
 }

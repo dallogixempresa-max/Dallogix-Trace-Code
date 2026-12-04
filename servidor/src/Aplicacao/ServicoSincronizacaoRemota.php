@@ -6,6 +6,7 @@ namespace App\Aplicacao;
 
 use App\Persistencia\RepositorioCarregamentosRemotos;
 use App\Persistencia\RepositorioComandosRemotos;
+use App\Persistencia\RepositorioConfiguracoesEmpresaSincronizadas;
 use App\Persistencia\RepositorioEquipamentosRemotos;
 use App\Persistencia\RepositorioFilaSincronizacao;
 use App\Persistencia\RepositorioProdutosRemotos;
@@ -17,6 +18,7 @@ use Throwable;
 require_once __DIR__ . "/ValidadorInstantaneoRemoto.php";
 require_once __DIR__ . "/DetalhesHeartbeatInstalacao.php";
 require_once __DIR__ . "/DiagnosticoLocalPcIndustrial.php";
+require_once __DIR__ . "/ResumoFilaSincronizacaoPc.php";
 require_once __DIR__ . "/../Persistencia/RepositorioFilaSincronizacao.php";
 require_once __DIR__ . "/../Persistencia/RepositorioProdutosRemotos.php";
 require_once __DIR__ . "/../Persistencia/RepositorioRomaneiosRemotos.php";
@@ -25,6 +27,7 @@ require_once __DIR__ . "/../Persistencia/RepositorioComandosRemotos.php";
 require_once __DIR__ . "/../Persistencia/RepositorioCarregamentosRemotos.php";
 require_once __DIR__ . "/../Persistencia/RepositorioConfiguracaoAcoesDala.php";
 require_once __DIR__ . "/../Persistencia/RepositorioUsuariosSincronizacao.php";
+require_once __DIR__ . "/../Persistencia/RepositorioConfiguracoesEmpresaSincronizadas.php";
 
 final class ServicoSincronizacaoRemota
 {
@@ -289,6 +292,14 @@ final class ServicoSincronizacaoRemota
             );
 
             $updated += $this->repositorioProdutos->sincronizar($companyId, $snapshot["produtos"] ?? []);
+
+            // relatorios-config: configurações da empresa vindas do Central
+            // (chave ausente num Central antigo: mantém a configuração local).
+            $updated += (new RepositorioConfiguracoesEmpresaSincronizadas($this->connection))->aplicarDoCentral(
+                $companyId,
+                $snapshot["configuracoes_empresa"] ?? null,
+                $this->filaSincronizacao,
+            );
 
             $equipmentIds = [];
             foreach (($snapshot["equipamentos"] ?? []) as $remoteEquipment) {
@@ -568,6 +579,14 @@ final class ServicoSincronizacaoRemota
             }
         }
         // [/filas-logs]
+
+        // --- relatorios-config: fila PC→Central visível no Central ---
+        try {
+            $syncQueue = ResumoFilaSincronizacaoPc::coletar($this->connection, $companyId);
+        } catch (Throwable) {
+            $syncQueue = null;
+        }
+        // --- fim relatorios-config ---
         $this->solicitarDados(
             rtrim($centralUrl, "/") . "/api/sincronizacao_instalacao.php",
             $token,
@@ -588,6 +607,9 @@ final class ServicoSincronizacaoRemota
                         "free_percent" => $diskFreePercent,
                     ],
                     ...$diagnostic,
+                    // Pendentes, falhas e fila morta do PC (campo opcional: o
+                    // Central antigo ignora).
+                    "sync_queue" => $syncQueue,
                 ],
                 "heartbeats" => $heartbeats,
                 ...($errorLogs === null || $errorLogs["logs"] === [] ? [] : [

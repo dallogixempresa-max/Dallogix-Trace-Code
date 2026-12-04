@@ -119,6 +119,8 @@ const registroTelas = criarRegistroTelas({
     import("../telas/usuarios/usuarios.js?v=202612030101").then(({ users }) => users),
   "error-logs": () =>
     import("../telas/logs-erros/logs-erros.js?v=202612030101").then(({ errorLogs }) => errorLogs),
+  audit: () =>
+    import("../telas/auditoria/auditoria.js?v=202612030101").then(({ auditTrail }) => auditTrail),
 });
 const screens = registroTelas.telas;
 const FAST_STATUS_PAGES = new Set([
@@ -397,6 +399,8 @@ function navigationIcon(page) {
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V5h16v15M8 9h8M8 13h4M8 17h8"/><path d="M16 13h3v4h-3z"/></svg>',
     "error-logs":
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M12 10v5M12 18h.01"/></svg>',
+    audit:
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg>',
     users:
       '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2"/><path d="M3 20c.7-4 10.3-4 12 0M15 15c3.2-.4 5.3 1.1 6 3.2"/></svg>',
   };

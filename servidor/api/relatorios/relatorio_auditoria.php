@@ -8,12 +8,14 @@ require_once __DIR__ . "/../../src/Aplicacao/RelatorioAuditoriaPdf.php";
 require_once __DIR__ . "/../../src/Aplicacao/FontesEvidenciasRelatorio.php";
 require_once __DIR__ . "/../../src/Aplicacao/ConferidorEvidenciasRelatorio.php";
 require_once __DIR__ . "/../../src/Aplicacao/ServicoPublicacaoRelatoriosAuditoria.php";
+require_once __DIR__ . "/../../src/Aplicacao/ValidadorRelatorioPublicado.php";
 require_once __DIR__ . "/../../../scripts/image_storage_path.php";
 
 use App\Aplicacao\RelatorioAuditoriaPdf;
 use App\Aplicacao\FontesEvidenciasRelatorio;
 use App\Aplicacao\ConferidorEvidenciasRelatorio;
 use App\Aplicacao\ServicoPublicacaoRelatoriosAuditoria;
+use App\Aplicacao\ValidadorRelatorioPublicado;
 
 // Geração interna pelo report-worker do PC (scripts/gerar_relatorio_auditoria_interno.php):
 // sem sessão, sem registrar download e sem devolver o PDF. O arquivo com as
@@ -176,6 +178,7 @@ if ($loadIds !== []) {
     $publishedWrongProductQuery->execute($loadIds);
     $publishedWrongProductCount = (int) $publishedWrongProductQuery->fetchColumn();
 }
+$publishedByInstallation = false;
 $publishedStorageRoot = realpath(__DIR__ . "/../../../armazenamento");
 if ($publishedStorageRoot !== false) {
     $publishedRelativePath = "company_" . (int) $user["company_id"] . "/reports/romaneio-" . (int) $romaneioId . "-auditoria.pdf";
@@ -186,24 +189,19 @@ if ($publishedStorageRoot !== false) {
         $publishedManifestBytes = file_get_contents($publishedManifest);
         $publishedManifestData = is_string($publishedManifestBytes) ? json_decode($publishedManifestBytes, true) : null;
         $publishedHash = hash_file("sha256", $publishedReport);
-        $publishedVersion = is_array($publishedManifestData) ? ($publishedManifestData["version"] ?? null) : null;
-        $publishedCountsMatch = is_array($publishedManifestData)
-            && (int) ($publishedManifestData["no_read_count"] ?? -1) === $publishedNoReadCount
-        && (int) ($publishedManifestData["evidence_count"] ?? -1) >= 0
-        && (int) ($publishedManifestData["evidence_count"] ?? -1) <= $publishedNoReadCount;
-        $publishedExcessMatches = is_array($publishedManifestData)
-            && (int) ($publishedManifestData["excess_count"] ?? 0) === $publishedExcessCount
-        && (int) ($publishedManifestData["excess_evidence_count"] ?? -1) >= 0
-        && (int) ($publishedManifestData["excess_evidence_count"] ?? -1) <= $publishedExcessCount;
-        $publishedWrongProductMatches = is_array($publishedManifestData)
-            && (int) ($publishedManifestData["wrong_product_count"] ?? -1) === $publishedWrongProductCount
-        && (int) ($publishedManifestData["wrong_product_evidence_count"] ?? -1) >= 0
-        && (int) ($publishedManifestData["wrong_product_evidence_count"] ?? -1) <= $publishedWrongProductCount;
-        $publishedEvidenceValid = $publishedCountsMatch
-            && (($publishedVersion === 3 && $publishedExcessMatches && $publishedWrongProductMatches)
-                // Versões anteriores não registravam fotos de produtos fora do romaneio.
-                || ($publishedVersion === 2 && $publishedExcessMatches && $publishedWrongProductCount === 0)
-                || ($publishedVersion === 1 && $publishedExcessCount === 0 && $publishedWrongProductCount === 0))
+        $publishedByInstallation = ValidadorRelatorioPublicado::publicadoPelaInstalacao(
+            is_array($publishedManifestData) ? $publishedManifestData : null,
+        );
+        // O Central não replica solicitacoes_imagens_evidencia: sem solicitações
+        // locais, a contagem de EXCESSO do PC (com as fotos Keyence) prevalece.
+        $publishedEvidenceValid = is_array($publishedManifestData)
+            && ValidadorRelatorioPublicado::contagensConferem(
+                $publishedManifestData,
+                $publishedNoReadCount,
+                $publishedExcessCount,
+                $publishedWrongProductCount,
+                $publishedExcessCount > 0,
+            )
             && is_string($publishedHash)
             && hash_equals((string) ($publishedManifestData["pdf_sha256"] ?? ""), $publishedHash);
         if ($publishedEvidenceValid && !$isLocalReport
@@ -239,18 +237,22 @@ if ($loadIds !== []) {
         $evidenceWarnings[] = "Evento " . $capture["sensor_event_id"] . " · Evidência " . $capture["id"]
             . " · " . $capture["reason"] . ": foto não recebida nesta emissão (" . $capture["status"] . ").";
     }
-    $incidentsWithoutRequest = $pdo->prepare(
-        "SELECT l.id, l.sensor_event_id, l.result FROM leituras l
-         WHERE l.carregamento_id IN (" . implode(",", array_fill(0, count($loadIds), "?")) . ")
-           AND l.result IN ('SEM_LEITURA', 'PRODUTO_INCORRETO', 'EXCESSO')
-           AND NOT EXISTS (SELECT 1 FROM solicitacoes_imagens_evidencia r
-             WHERE r.carregamento_id = l.carregamento_id AND r.sensor_event_id = l.sensor_event_id
-               AND r.reason = l.result) ORDER BY l.id",
-    );
-    $incidentsWithoutRequest->execute($loadIds);
-    foreach ($incidentsWithoutRequest->fetchAll(PDO::FETCH_ASSOC) as $incident) {
-        $evidenceWarnings[] = "Leitura " . $incident["id"] . " · Evento " . ($incident["sensor_event_id"] ?? "não vinculado")
-            . " · " . $incident["result"] . ": foto não solicitada ou solicitação não vinculada.";
+    // O Central não replica as solicitações de captura do PC: sem esta guarda,
+    // cada SEM_LEITURA/EXCESSO virava uma pendência falsa "foto não solicitada".
+    if ($isLocalReport) {
+        $incidentsWithoutRequest = $pdo->prepare(
+            "SELECT l.id, l.sensor_event_id, l.result FROM leituras l
+             WHERE l.carregamento_id IN (" . implode(",", array_fill(0, count($loadIds), "?")) . ")
+               AND l.result IN ('SEM_LEITURA', 'PRODUTO_INCORRETO', 'EXCESSO')
+               AND NOT EXISTS (SELECT 1 FROM solicitacoes_imagens_evidencia r
+                 WHERE r.carregamento_id = l.carregamento_id AND r.sensor_event_id = l.sensor_event_id
+                   AND r.reason = l.result) ORDER BY l.id",
+        );
+        $incidentsWithoutRequest->execute($loadIds);
+        foreach ($incidentsWithoutRequest->fetchAll(PDO::FETCH_ASSOC) as $incident) {
+            $evidenceWarnings[] = "Leitura " . $incident["id"] . " · Evento " . ($incident["sensor_event_id"] ?? "não vinculado")
+                . " · " . $incident["result"] . ": foto não solicitada ou solicitação não vinculada.";
+        }
     }
 }
 
@@ -305,6 +307,11 @@ if ($resolvedReportDirectory === null) {
     $respondJson(["error" => "Armazenamento de relatórios sem permissão de escrita; verifique a prontidão da instalação."], 503);
 }
 $reportRelativePath = $reportRelativeDirectory . "/romaneio-" . (int) $romaneioId . "-auditoria.pdf";
+if (!$isLocalReport && $publishedByInstallation) {
+    // Nunca sobrescreve o PDF publicado pelo PC (com as fotos Keyence) com um
+    // PDF gerado no Central, que não tem essas fotos.
+    $reportRelativePath = $reportRelativeDirectory . "/romaneio-" . (int) $romaneioId . "-auditoria-central.pdf";
+}
 $reportPath = $resolvedReportDirectory . DIRECTORY_SEPARATOR . basename($reportRelativePath);
 if (is_link($reportPath)) {
     $respondJson(["error" => "Destino do relatório inválido."], 503);

@@ -23,6 +23,7 @@ require_once __DIR__ . "/../../src/Persistencia/RepositorioStatusDispositivosEve
 require_once __DIR__ . "/../../src/Persistencia/RepositorioUsuariosSincronizacao.php";
 
 require_once __DIR__ . "/../../src/Persistencia/RepositorioEventosOperacionaisSincronizados.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioConfiguracoesEmpresaSincronizadas.php";
 
 use App\Aplicacao\InicializadorAcoesDala;
 use App\Aplicacao\ValidadorCodigoBarras;
@@ -38,6 +39,7 @@ use App\Persistencia\RepositorioProdutosEventos;
 use App\Persistencia\RepositorioRomaneiosEventos;
 use App\Persistencia\RepositorioStatusDispositivosEventos;
 use App\Persistencia\RepositorioUsuariosSincronizacao;
+use App\Persistencia\RepositorioConfiguracoesEmpresaSincronizadas;
 
 if (trace_e_instalacao_local()) {
     responder_json(["error" => "Endpoint disponível somente no servidor central."], 403);
@@ -1427,6 +1429,15 @@ try {
             }
         }
         // ===== Frente operacional (fim) =====
+
+        // --- relatorios-config: configurações da empresa alteradas num PC ---
+        // Evento antigo (sem os valores) ou inválido fica só na auditoria;
+        // nunca rejeita o lote.
+        if ($action === "CONFIGURACAO_ATUALIZADA") {
+            (new RepositorioConfiguracoesEmpresaSincronizadas($pdo))->aplicarDoPc($companyId, $data);
+            $entityId = $companyId;
+        }
+        // --- fim relatorios-config ---
 
         if ($action === "DALA_CADASTRADA" || $action === "DALA_ATUALIZADA") {
             $mappings[] = [

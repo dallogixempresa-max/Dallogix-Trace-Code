@@ -10,6 +10,8 @@ require_once __DIR__ . "/../../src/Persistencia/RepositorioConfiguracaoAcoesDala
 require_once __DIR__ . "/../../src/Persistencia/RepositorioUsuariosSincronizacao.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioConfirmacaoFilaCentral.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioLogsErrosPcIndustrial.php";
+require_once __DIR__ . "/../../src/Aplicacao/ResumoFilaSincronizacaoPc.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioConfiguracoesEmpresaSincronizadas.php";
 
 if (trace_e_instalacao_local()) {
     responder_json(["error" => "Endpoint disponível somente no servidor central."], 403);
@@ -56,6 +58,11 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                         "free_percent" => round($freePercent, 2),
                     ];
                 }
+            }
+            // relatorios-config: resumo da fila PC→Central (PC antigo não envia).
+            $pcSyncQueue = App\Aplicacao\ResumoFilaSincronizacaoPc::normalizar($industrialPc["sync_queue"] ?? null);
+            if ($pcSyncQueue !== null) {
+                $pcDetails["sync_queue"] = $pcSyncQueue;
             }
             // [filas-logs] Resumo da fila do próprio PC (pendentes, erros, fila
             // morta, último erro). Opcional: PC antigo não envia.
@@ -489,6 +496,9 @@ responder_json([
         // Usuários: logins da empresa (criação, desativação, perfil, senha e
         // auth_version) chegam a todas as Dalas sem esperar novo login.
         "usuarios" => (new App\Persistencia\RepositorioUsuariosSincronizacao($pdo))->listarParaInstantaneo($companyId),
+        // relatorios-config: o Central é a fonte das configurações da empresa.
+        "configuracoes_empresa" => (new App\Persistencia\RepositorioConfiguracoesEmpresaSincronizadas($pdo))
+            ->paraInstantaneo($companyId),
         "sync_cursor" => $syncCursorValue,
         ...($errorLogCursor === null ? [] : ["error_log_cursor" => $errorLogCursor]),
         "sent_at" => date("c"),
