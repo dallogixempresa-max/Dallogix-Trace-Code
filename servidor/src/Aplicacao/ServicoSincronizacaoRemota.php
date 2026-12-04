@@ -419,13 +419,20 @@ final class ServicoSincronizacaoRemota
                 $code = (string) ($remoteEquipment["equipment_code"] ?? "");
             }
         }
-        $result = (new \App\Persistencia\RepositorioConfiguracaoAcoesDala($this->connection))->sincronizarNoPc(
-            $companyId,
-            $localEquipmentId,
-            $code,
-            $block,
-            $this->filaSincronizacao,
-        );
+        try {
+            $result = (new \App\Persistencia\RepositorioConfiguracaoAcoesDala($this->connection))->sincronizarNoPc(
+                $companyId,
+                $localEquipmentId,
+                $code,
+                $block,
+                $this->filaSincronizacao,
+            );
+        } catch (RuntimeException $exception) {
+            // Uma configuração de ações inválida não pode derrubar o restante
+            // do instantâneo (produtos, romaneios, comandos e licença).
+            error_log("Dallogix Trace: ações da Dala do Central ignoradas: " . $exception->getMessage());
+            return 0;
+        }
         return $result === "aplicada" ? 1 : 0;
     }
 

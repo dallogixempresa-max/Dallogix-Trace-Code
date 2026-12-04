@@ -228,7 +228,18 @@ final class RepositorioConfiguracaoAcoesDala
         if ($revisions["revisao_admin"] > $baseRevision) {
             return false;
         }
-        $this->aplicar($companyId, $equipmentId, $data);
+        try {
+            $this->aplicar($companyId, $equipmentId, $data);
+        } catch (RuntimeException $exception) {
+            // A validação vem antes de qualquer escrita. Sem somar a revisão,
+            // o Central continuaria em 0 e o PC reenviaria a configuração a
+            // cada instantâneo; com ela, o PC passa a receber a do Central.
+            $this->connection->prepare(
+                "UPDATE equipamentos SET acoes_revisao = acoes_revisao + 1
+                 WHERE id = :id AND company_id = :company_id",
+            )->execute(["id" => $equipmentId, "company_id" => $companyId]);
+            throw $exception;
+        }
         $this->connection->prepare(
             "UPDATE equipamentos SET acoes_revisao = acoes_revisao + 1
              WHERE id = :id AND company_id = :company_id",
@@ -270,10 +281,19 @@ final class RepositorioConfiguracaoAcoesDala
         if ($centralRevision <= $localRevision) {
             return "atual";
         }
-        $this->aplicar($companyId, $localEquipmentId, $snapshotBlock);
-        $this->connection->prepare(
+        $markApplied = $this->connection->prepare(
             "UPDATE equipamentos SET acoes_revisao = :revisao WHERE id = :id AND company_id = :company_id",
-        )->execute(["revisao" => $centralRevision, "id" => $localEquipmentId, "company_id" => $companyId]);
+        );
+        try {
+            $this->aplicar($companyId, $localEquipmentId, $snapshotBlock);
+        } catch (RuntimeException $exception) {
+            // Configuração que este PC não aceita (ex.: comando de um Central
+            // mais novo). A validação vem antes de qualquer escrita: o PC
+            // mantém a sua e não tenta de novo a mesma revisão a cada segundo.
+            $markApplied->execute(["revisao" => $centralRevision, "id" => $localEquipmentId, "company_id" => $companyId]);
+            throw $exception;
+        }
+        $markApplied->execute(["revisao" => $centralRevision, "id" => $localEquipmentId, "company_id" => $companyId]);
         return "aplicada";
     }
 
