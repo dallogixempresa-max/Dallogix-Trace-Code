@@ -143,14 +143,11 @@ $manifestCaptureQuery = $pdo->prepare(
 $manifestCaptureQuery->execute(["romaneio_id" => $romaneioId, "company_id" => $user["company_id"]]);
 $manifestCaptures = $manifestCaptureQuery->fetchAll(PDO::FETCH_ASSOC);
 $isLocalReport = function_exists("trace_e_instalacao_local") && trace_e_instalacao_local();
-// O Central não replica as solicitações de captura. Nesse caso, a identidade
-// verificada no PC chega pelo upload autenticado e fica junto ao hash do PDF.
-// Havendo solicitações locais, exigimos também correspondência individual.
+// Usado só no Central (!$isLocalReport). A identidade verificada no PC chega
+// pelo upload autenticado e fica junto ao hash do PDF. As capturas espelhadas
+// do PC têm ids do Central, então a conferência usa motivo:hash:passagem.
 $publishedIdentityMatches = static function (array $data) use ($manifestCaptures): bool {
-    if ($manifestCaptures !== []) {
-        return ConferidorEvidenciasRelatorio::manifestoCorresponde($data, $manifestCaptures);
-    }
-    return preg_match('/\A[a-f0-9]{64}\z/', (string) ($data["evidence_identity_sha256"] ?? "")) === 1;
+    return ConferidorEvidenciasRelatorio::manifestoCorrespondeNoCentral($data, $manifestCaptures);
 };
 // Um PDF publicado pelo PC já contém as fotos Keyence originais. O Central não
 // recebe os arquivos de imagem separadamente, então precisa servir esse PDF

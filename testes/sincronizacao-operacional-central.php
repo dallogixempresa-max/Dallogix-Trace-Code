@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . "/../servidor/src/Persistencia/RepositorioEventosOperacionaisSincronizados.php";
 require_once __DIR__ . "/../servidor/src/Persistencia/RepositorioComandosClp.php";
+require_once __DIR__ . "/../servidor/src/Persistencia/RepositorioCarregamentosEventos.php";
 require_once __DIR__ . "/../servidor/src/Aplicacao/ValidadorEvidenciasOperacionais.php";
 require_once __DIR__ . "/../servidor/src/Aplicacao/ConferidorEvidenciasRelatorio.php";
 
@@ -175,10 +176,40 @@ verificar($repository->descartarEvidenciaSemLeitura(50, 3, "dddddddd-0000-4000-8
 $centralCaptures = $pdo->query("SELECT e.reason, e.image_sha256, s.event_uuid AS sensor_event_uuid FROM solicitacoes_imagens_evidencia e
     JOIN eventos_sensor s ON s.id = e.sensor_event_id AND s.carregamento_id = e.carregamento_id
     WHERE e.status = 'CAPTURADA' ORDER BY e.id")->fetchAll();
-$pcSignature = ConferidorEvidenciasRelatorio::assinaturaSolicitacoes([
-    ["reason" => "PRODUTO_INCORRETO", "image_sha256" => $sha, "sensor_event_uuid" => "dddddddd-0000-4000-8000-000000000040"],
+// Manifesto como relatorio_auditoria.php grava no PC: versão 3, identidade e
+// source_images com os ids locais do PC (request_id 31), que o Central não tem.
+$pcRequests = [["request_id" => 31, "reason" => "PRODUTO_INCORRETO", "image_sha256" => $sha, "sensor_event_uuid" => "dddddddd-0000-4000-8000-000000000040"]];
+$pcManifest = [
+    "version" => 3,
+    "pdf_sha256" => str_repeat("c", 64),
+    "evidence_identity_sha256" => ConferidorEvidenciasRelatorio::assinaturaSolicitacoes($pcRequests),
+    "source_images" => [[
+        "image_id" => 61, "request_id" => 31, "sha256" => $sha, "carregamento_id" => 12, "reading_id" => 402,
+        "sensor_event_uuid" => "dddddddd-0000-4000-8000-000000000040", "reason" => "PRODUTO_INCORRETO",
+        "captured_at" => "2026-12-01 10:00:01.000", "sensor_event_id" => 40,
+    ]],
+];
+verificar(!ConferidorEvidenciasRelatorio::manifestoCorresponde($pcManifest, $centralCaptures),
+    "Regressão reproduzida: a conferência por request_id recusa o PDF real do PC no Central.");
+verificar(ConferidorEvidenciasRelatorio::manifestoCorrespondeNoCentral($pcManifest, $centralCaptures),
+    "As capturas espelhadas conferem com o PDF real publicado pelo PC.");
+$laterPcManifest = $pcManifest;
+$laterPcManifest["source_images"][] = ["request_id" => 35, "sha256" => str_repeat("e", 64), "sensor_event_uuid" => "dddddddd-0000-4000-8000-000000000045", "reason" => "SEM_LEITURA"];
+$laterPcManifest["evidence_identity_sha256"] = ConferidorEvidenciasRelatorio::assinaturaSolicitacoes([
+    ...$pcRequests,
+    ["reason" => "SEM_LEITURA", "image_sha256" => str_repeat("e", 64), "sensor_event_uuid" => "dddddddd-0000-4000-8000-000000000045"],
 ]);
-verificar(ConferidorEvidenciasRelatorio::manifestoCorresponde(["evidence_identity_sha256" => $pcSignature], $centralCaptures), "As capturas espelhadas conferem com a identidade do PDF publicado pelo PC.");
+verificar(ConferidorEvidenciasRelatorio::manifestoCorrespondeNoCentral($laterPcManifest, $centralCaptures),
+    "Foto do PC que ainda não chegou ao Central não faz o Central descartar o PDF do PC.");
+$swapped = $pcManifest;
+$swapped["source_images"][0]["sha256"] = str_repeat("f", 64);
+$swapped["evidence_identity_sha256"] = str_repeat("f", 64);
+verificar(!ConferidorEvidenciasRelatorio::manifestoCorrespondeNoCentral($swapped, $centralCaptures), "Foto trocada no PDF é recusada.");
+verificar(!ConferidorEvidenciasRelatorio::manifestoCorrespondeNoCentral(["source_images" => []], $centralCaptures), "Manifesto sem identidade é recusado.");
+verificar(ConferidorEvidenciasRelatorio::manifestoCorrespondeNoCentral($pcManifest, []), "Central sem capturas espelhadas aceita a identidade como antes.");
+$reportSource = (string) file_get_contents(__DIR__ . "/../servidor/api/relatorios/relatorio_auditoria.php");
+verificar(str_contains($reportSource, 'ConferidorEvidenciasRelatorio::manifestoCorrespondeNoCentral($data, $manifestCaptures)'),
+    "O relatório do Central usa a conferência sem ids do PC.");
 $source = (string) file_get_contents(__DIR__ . "/../servidor/api/sincronizacao/sincronizacao_eventos.php");
 verificar(str_contains($source, '$operationalEventsRepository->descartarEvidenciaSemLeitura('), "LEITURA_ERRO_SUBSTITUIDA deve descartar a foto também no Central.");
 foreach (array_reverse(glob($storage . "/company_1/equipment_3/*") ?: []) as $file) {
@@ -209,15 +240,57 @@ $syncedEvent = ["event_uuid" => "eeeeeeee-0000-4000-8000-000000000001", "aggrega
 $pdo->prepare("INSERT INTO logs_auditoria (event_uuid, company_id, action, entity_type, entity_id, metadata) VALUES ('x1', 1, 'ALERTA_FIM_CARGA', 'carregamento', 12, ?)")
     ->execute([json_encode($syncedEvent)]);
 verificar($pdo->query($alertSql)->fetchColumn() === false, "Antes: auditoria no id local, o carregamento central não tem aviso.");
+// Executa o trecho real do endpoint (resolução do carregamento + tratador do
+// alerta) com o evento como o PC envia, e grava a auditoria como o endpoint.
 $source = (string) file_get_contents(__DIR__ . "/../servidor/api/sincronizacao/sincronizacao_eventos.php");
-verificar(
-    preg_match('/if \(\$action === "ALERTA_FIM_CARGA" && \$entityType === "carregamento"\) \{[\s\S]*?\$entityId = \$alertLoadingId;[\s\S]*?\$entityType = "carregamento_origem";[\s\S]*?\$event\["message"\] = trim\(\(string\) \$data\["message"\]\);/', $source) === 1,
-    "O Central deve auditar o alerta no carregamento central com a mensagem em \$.message.",
-);
-$syncedEvent["message"] = $syncedEvent["payload"]["data"]["message"];
-$pdo->prepare("INSERT INTO logs_auditoria (event_uuid, company_id, action, entity_type, entity_id, metadata) VALUES ('x2', 1, 'ALERTA_FIM_CARGA', 'carregamento', 50, ?)")
-    ->execute([json_encode($syncedEvent)]);
+$endpointBlock = static function (string $start) use ($source): string {
+    $offset = strpos($source, $start);
+    verificar($offset !== false, "Trecho não encontrado em sincronizacao_eventos.php: {$start}");
+    $depth = 0;
+    for ($i = strpos($source, "{", $offset); $i < strlen($source); $i++) {
+        if ($source[$i] === "{") {
+            $depth++;
+        } elseif ($source[$i] === "}" && --$depth === 0) {
+            return substr($source, $offset, $i - $offset + 1);
+        }
+    }
+    throw new RuntimeException("Bloco sem fechamento: {$start}");
+};
+$alertCode = $endpointBlock('$resolveLoadingId = static function') . ";\n"
+    . $endpointBlock('$resolveEventLoadingId = static function') . ";\n"
+    . $endpointBlock('if ($action === "ALERTA_FIM_CARGA" && $entityType === "carregamento")') . "\n";
+$alertPdo = new PDO("sqlite::memory:", null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+$alertPdo->exec("CREATE TABLE carregamentos (id INTEGER PRIMARY KEY, company_id INTEGER, equipment_id INTEGER, remote_installation_id INTEGER, remote_carregamento_id INTEGER)");
+// Central 50 = carregamento 12 do PC (instalação 7, Dala 3); o Central 12 é de outra Dala.
+$alertPdo->exec("INSERT INTO carregamentos VALUES (50, 1, 3, 7, 12), (12, 1, 9, NULL, NULL)");
+$runAlert = static function (array $event) use ($alertCode, $alertPdo, $pdo): array {
+    $companyId = 1;
+    $installationId = 7;
+    $installationEquipmentId = 3;
+    $loadingEventsRepository = new \App\Persistencia\RepositorioCarregamentosEventos($alertPdo);
+    $action = (string) $event["payload"]["action"];
+    $entityType = (string) $event["aggregate_type"];
+    $entityId = (int) $event["aggregate_id"];
+    $operationalSourceId = (int) $event["aggregate_id"];
+    $data = $event["payload"]["data"];
+    eval($alertCode);
+    $pdo->prepare("INSERT INTO logs_auditoria (event_uuid, company_id, action, entity_type, entity_id, metadata) VALUES (?, 1, ?, ?, ?, ?)")
+        ->execute([$event["event_uuid"], $action, $entityType, max(1, $entityId), json_encode($event, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
+    return [$entityType, $entityId];
+};
+// PC antigo: só o id local 12 no evento.
+$oldPcEvent = ["event_uuid" => "eeeeeeee-0000-4000-8000-000000000002", "aggregate_type" => "carregamento", "aggregate_id" => 12,
+    "payload" => ["action" => "ALERTA_FIM_CARGA", "data" => ["message" => "A carga está próxima do fim: faltam 2 sacas para a quantidade prevista."]]];
+verificar($runAlert($oldPcEvent) === ["carregamento", 50], "PC antigo: o alerta fica no carregamento central 50, não no 12 de outra Dala.");
 verificar(str_starts_with((string) $pdo->query($alertSql)->fetchColumn(), "A carga está próxima do fim"), "Depois: o aviso aparece no carregamento central.");
+// PC novo: remote_carregamento_id do evento preparado no PC.
+$newPcEvent = ["event_uuid" => "eeeeeeee-0000-4000-8000-000000000003", "aggregate_type" => "carregamento", "aggregate_id" => 12,
+    "payload" => ["action" => "ALERTA_FIM_CARGA", "data" => ["message" => "faltam 1 sacas", "remote_carregamento_id" => 50]]];
+verificar($runAlert($newPcEvent) === ["carregamento", 50] && $pdo->query($alertSql)->fetchColumn() === "faltam 1 sacas", "PC novo: alerta no carregamento central.");
+// Carregamento desconhecido: nunca cai no id central igual ao local.
+$unknown = ["event_uuid" => "eeeeeeee-0000-4000-8000-000000000004", "aggregate_type" => "carregamento", "aggregate_id" => 99,
+    "payload" => ["action" => "ALERTA_FIM_CARGA", "data" => ["message" => "sem vínculo"]]];
+verificar($runAlert($unknown)[0] === "carregamento_origem" && $pdo->query($alertSql)->fetchColumn() === "faltam 1 sacas", "Alerta sem carregamento central não aparece em outra carga.");
 
 // 6) O endpoint chama cada tratador, aceita a foto em JPEG e trata os eventos no reenvio.
 foreach ([

@@ -125,6 +125,51 @@ final class ConferidorEvidenciasRelatorio
         return is_string($actualSignature) && hash_equals($expectedSignature,$actualSignature);
     }
 
+    /**
+     * Central: confere o PDF publicado pelo PC com as capturas espelhadas.
+     * Os ids de solicitação do PC não existem no Central, então a comparação
+     * usa só a identidade motivo:hash:passagem. Captura que ainda não chegou ao
+     * Central não invalida o PDF do PC; captura do Central ausente no PDF, sim.
+     *
+     * @param list<array<string,mixed>> $centralCaptures
+     */
+    public static function manifestoCorrespondeNoCentral(array $manifest, array $centralCaptures): bool
+    {
+        $declared = $manifest['evidence_identity_sha256'] ?? null;
+        if (!is_string($declared) || preg_match('/\A[a-f0-9]{64}\z/', $declared) !== 1) {
+            return false;
+        }
+        if ($centralCaptures === []) {
+            return true;
+        }
+        try {
+            if (hash_equals(self::assinaturaSolicitacoes($centralCaptures), $declared)) {
+                return true;
+            }
+        } catch (RuntimeException) {
+            return false;
+        }
+        if (!is_array($manifest['source_images'] ?? null)) {
+            return false;
+        }
+        $published = [];
+        foreach ($manifest['source_images'] as $image) {
+            if (!is_array($image)) {
+                return false;
+            }
+            $published[(string) ($image['reason'] ?? '') . ':' . strtolower((string) ($image['sha256'] ?? ''))
+                . ':' . (string) ($image['sensor_event_uuid'] ?? '')] = true;
+        }
+        foreach ($centralCaptures as $capture) {
+            $key = (string) ($capture['reason'] ?? '') . ':' . strtolower((string) ($capture['image_sha256'] ?? ''))
+                . ':' . (string) ($capture['sensor_event_uuid'] ?? '');
+            if (!isset($published[$key])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public static function assinaturaManifesto(array $manifest): ?string
     {
         $declaredSignature = $manifest['evidence_identity_sha256'] ?? null;
