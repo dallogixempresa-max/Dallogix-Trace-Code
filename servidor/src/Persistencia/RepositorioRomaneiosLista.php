@@ -12,7 +12,7 @@ final class RepositorioRomaneiosLista
     {
     }
 
-    /** @param array{date_from:?string,date_to:?string,number:string,expedidor:string,status:?string} $filters */
+    /** @param array{date_from:?string,date_to:?string,number:string,expedidor:string,status:?string,installation?:int|string|null} $filters */
     public function contar(int $companyId, array $filters): int
     {
         [$where, $params] = $this->filtros($companyId, $filters);
@@ -27,7 +27,7 @@ final class RepositorioRomaneiosLista
      * Agrega apenas os romaneios da página solicitada. Isso evita varrer o
      * histórico completo a cada atualização da lista.
      *
-     * @param array{date_from:?string,date_to:?string,number:string,expedidor:string,status:?string} $filters
+     * @param array{date_from:?string,date_to:?string,number:string,expedidor:string,status:?string,installation?:int|string|null} $filters
      * @return list<array<string,mixed>>
      */
     public function listar(int $companyId, array $filters, int $perPage, int $offset): array
@@ -38,7 +38,8 @@ final class RepositorioRomaneiosLista
 
         $statement = $this->connection->prepare(
             "WITH romaneios_paginados AS (
-                SELECT r.id, r.number, r.scheduled_date, r.status, r.expedidor
+                SELECT r.id, r.number, r.scheduled_date, r.status, r.expedidor,
+                       r.assigned_installation_id, r.remote_installation_id
                 FROM romaneios r
                 {$where}
                 ORDER BY r.scheduled_date DESC, r.id DESC
@@ -101,8 +102,24 @@ final class RepositorioRomaneiosLista
                    COALESCE(occurrences.occurrences_count, 0) AS ocorrencias_count,
                    ca.id AS active_loading_id,
                    ca.state AS active_state,
-                   ca.equipment_code AS active_equipment
+                   ca.equipment_code AS active_equipment,
+                   -- [romaneios] Destino: PC atribuído ou, sem atribuição, o PC de origem.
+                   COALESCE(rp.assigned_installation_id, rp.remote_installation_id) AS destination_installation_id,
+                   COALESCE(di.name, oi.name) AS destination_installation_name,
+                   COALESCE(de.name, oe.name) AS destination_equipment_name,
+                   COALESCE(de.equipment_code, oe.equipment_code) AS destination_equipment_code,
+                   -- [romaneios] Destino num PC arquivado: romaneio órfão, precisa de novo destino.
+                   CASE WHEN COALESCE(di.archived_at, CASE WHEN rp.assigned_installation_id IS NULL THEN oi.archived_at END) IS NULL
+                        THEN 0 ELSE 1 END AS destination_installation_archived,
+                   rp.assigned_installation_id,
+                   rp.remote_installation_id AS origin_installation_id,
+                   oi.name AS origin_installation_name,
+                   oe.name AS origin_equipment_name
             FROM romaneios_paginados rp
+            LEFT JOIN instalacoes_industriais di ON di.id = rp.assigned_installation_id
+            LEFT JOIN equipamentos de ON de.id = di.equipment_id
+            LEFT JOIN instalacoes_industriais oi ON oi.id = rp.remote_installation_id
+            LEFT JOIN equipamentos oe ON oe.id = oi.equipment_id
             LEFT JOIN romaneio_caminhoes rt ON rt.romaneio_id = rp.id
             LEFT JOIN planned ON planned.romaneio_id = rp.id
             LEFT JOIN loaded ON loaded.romaneio_id = rp.id
@@ -110,6 +127,9 @@ final class RepositorioRomaneiosLista
             LEFT JOIN carregamento_ativo ca
               ON ca.romaneio_id = rp.id AND ca.rn = 1
             GROUP BY rp.id, rp.number, rp.scheduled_date, rp.status, rp.expedidor,
+                     rp.assigned_installation_id, rp.remote_installation_id,
+                     di.name, oi.name, de.name, de.equipment_code, oe.name, oe.equipment_code,
+                     di.archived_at, oi.archived_at,
                      ca.id, ca.state, ca.equipment_code,
                      planned.planned_quantity, loaded.loaded_quantity, occurrences.occurrences_count
             ORDER BY rp.scheduled_date DESC, rp.id DESC",
@@ -121,7 +141,7 @@ final class RepositorioRomaneiosLista
     }
 
     /**
-     * @param array{date_from:?string,date_to:?string,number:string,expedidor:string,status:?string} $filters
+     * @param array{date_from:?string,date_to:?string,number:string,expedidor:string,status:?string,installation?:int|string|null} $filters
      * @return array{0:string,1:array<string,int|string>}
      */
     private function filtros(int $companyId, array $filters): array
@@ -148,6 +168,14 @@ final class RepositorioRomaneiosLista
         if ($filters["status"] !== null) {
             $conditions[] = "r.status = :status";
             $params["status"] = $filters["status"];
+        }
+        // [romaneios] Filtro por Dala/PC de destino ("none" = sem PC fixo).
+        $installation = $filters["installation"] ?? null;
+        if ($installation === "none") {
+            $conditions[] = "r.assigned_installation_id IS NULL AND r.remote_installation_id IS NULL";
+        } elseif (is_int($installation) && $installation > 0) {
+            $conditions[] = "COALESCE(r.assigned_installation_id, r.remote_installation_id) = :installation_id";
+            $params["installation_id"] = $installation;
         }
 
         return ["WHERE " . implode(" AND ", $conditions), $params];

@@ -301,22 +301,76 @@ function vincularBuscaProdutos(form) {
   });
 }
 
-function preencherSelectInstalacoes(select, installations) {
+/** PCs que podem receber romaneio: os arquivados e bloqueados ficam de fora. */
+export function instalacoesDestino(installations) {
+  return (Array.isArray(installations) ? installations : [])
+    .filter((inst) => inst && !inst.archived && !inst.access_blocked && !inst.archived_at && !inst.access_blocked_at);
+}
+
+export function rotuloInstalacao(inst) {
+  const pc = inst.name || `PC ${inst.id}`;
+  const dala = inst.equipment_name || inst.equipment_code || "";
+  return dala ? `${pc} — ${dala}` : pc;
+}
+
+export function preencherSelectInstalacoes(select, installations) {
   if (!select) return;
-  const valorAtual = select.value;
-  // Manter opção vazia
+  const destinos = instalacoesDestino(installations);
+  const valorAtual = select.value || select.dataset.current || "";
+  // Manter opção vazia (sem PC fixo)
   while (select.options.length > 1) select.remove(1);
-  for (const inst of installations || []) {
-    const option = document.createElement("option");
-    option.value = inst.id;
-    option.textContent = inst.name || `Instalação ${inst.id}`;
+  for (const inst of destinos) {
+    const option = (select.ownerDocument || document).createElement("option");
+    option.value = String(inst.id);
+    option.textContent = rotuloInstalacao(inst);
     select.appendChild(option);
   }
-  if (valorAtual) select.value = valorAtual;
-  // Se há somente uma instalação, selecionar automaticamente
-  if ((installations || []).length === 1 && select.options.length === 2) {
-    select.value = installations[0].id;
+  const atual = String(select.dataset?.current || "");
+  // Destino atual num PC com acesso bloqueado (não arquivado): o bloqueio pode
+  // ser temporário, então a opção continua no seletor, marcada, e não vira órfão.
+  const atualBloqueado = atual === "" ? null : (Array.isArray(installations) ? installations : []).find((inst) =>
+    inst && String(inst.id) === atual && !inst.archived && !inst.archived_at
+    && !destinos.some((destino) => String(destino.id) === atual));
+  if (atualBloqueado) {
+    const option = (select.ownerDocument || document).createElement("option");
+    option.value = atual;
+    option.textContent = `${rotuloInstalacao(atualBloqueado)} (acesso bloqueado)`;
+    select.appendChild(option);
   }
+  const opcoes = atualBloqueado ? [...destinos, atualBloqueado] : destinos;
+  if (valorAtual && opcoes.some((inst) => String(inst.id) === String(valorAtual))) select.value = String(valorAtual);
+  // O seletor só aparece com 2 ou mais PCs: com um só, o central já destina a
+  // ele. Exceção: destino atual num PC arquivado (romaneio órfão) precisa de troca.
+  const destinoOrfao = atual !== "" && destinos.length > 0 && !opcoes.some((inst) => String(inst.id) === atual);
+  const campo = select.closest?.("[data-installation-field]");
+  if (campo) campo.hidden = opcoes.length < 2 && !destinoOrfao;
+}
+
+/** Carrega os PCs da empresa no seletor opcional de destino do formulário. */
+export function carregarSeletorInstalacoes(form, store) {
+  const installationSelect = form?.querySelector?.("[name='installation_id']");
+  if (!installationSelect || typeof store?.loadInstallations !== "function") return Promise.resolve(false);
+  return store.loadInstallations().then(() => {
+    preencherSelectInstalacoes(installationSelect, store.state.installations);
+    return true;
+  }).catch(() => {
+    // Falha silenciosa: sem a lista, o romaneio segue sem PC fixo.
+    return false;
+  });
+}
+
+/**
+ * Valor do destino só quando o seletor está visível (lista carregada). Na
+ * edição, destino igual ao atual não é enviado: salvar outra alteração não
+ * mexe no destino do romaneio.
+ */
+export function destinoSelecionado(form, raw) {
+  const campo = form.querySelector?.("[data-installation-field]");
+  if (!campo || campo.hidden) return undefined;
+  const select = form.querySelector?.("[name='installation_id']");
+  const atual = select?.dataset?.current;
+  if (atual !== undefined && String(raw.installation_id || "") === String(atual)) return undefined;
+  return raw.installation_id ? Number(raw.installation_id) : null;
 }
 
 export function bindManifestCreationForm({
@@ -331,15 +385,8 @@ export function bindManifestCreationForm({
   if (!form) return false;
   vincularBuscaProdutos(form);
 
-  // Carregar instalações disponíveis para o select
-  const installationSelect = form.querySelector?.("[name='installation_id']");
-  if (installationSelect) {
-    store.loadInstallations().then(() => {
-      preencherSelectInstalacoes(installationSelect, store.state.installations);
-    }).catch(() => {
-      // Falha silenciosa — o usuário pode continuar sem instalação selecionada
-    });
-  }
+  // Carregar os PCs da empresa no seletor opcional de destino
+  carregarSeletorInstalacoes(form, store);
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -362,7 +409,7 @@ export function bindManifestCreationForm({
     bloquearBotoes(form, true);
     setFormFeedback(form, "Salvando romaneio…");
 
-    const installationId = raw.installation_id ? Number(raw.installation_id) : undefined;
+    const installationId = destinoSelecionado(form, raw) || undefined;
 
     try {
       await store.createManifest({
@@ -414,6 +461,7 @@ export function bindManifestEditForm({
 } = {}) {
   if (!form) return false;
   vincularBuscaProdutos(form);
+  carregarSeletorInstalacoes(form, store);
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -442,6 +490,8 @@ export function bindManifestEditForm({
         plate: raw.plate,
         expedidor: raw.expedidor,
         driver_name: raw.driver_name,
+        // Troca de Dala/PC de destino (null = sem PC fixo); ausente mantém o atual.
+        ...(destinoSelecionado(form, raw) !== undefined ? { installation_id: destinoSelecionado(form, raw) } : {}),
         items,
       });
       notify("Romaneio atualizado.");

@@ -88,8 +88,25 @@ export function manifestStatusBadge(row) {
   return badge(row.status);
 }
 
+/** [romaneios] Dala/PC de destino e PC de origem do romaneio (central). */
+export function manifestDestination(r) {
+  const destino = r.destination_installation_name
+    ? `${r.destination_installation_name}${r.destination_equipment_name ? ` — ${r.destination_equipment_name}` : ""}`
+    : "Sem PC fixo";
+  // [romaneios] PC de destino arquivado: o romaneio precisa de um novo destino.
+  const arquivado = r.destination_installation_name && Number(r.destination_installation_archived) === 1
+    ? " (PC arquivado — editar para escolher outro destino)"
+    : "";
+  const origem = r.origin_installation_name && Number(r.origin_installation_id) !== Number(r.destination_installation_id)
+    ? `<br><small>Criado no PC ${esc(r.origin_installation_name)}</small>`
+    : (r.origin_installation_name ? "<br><small>Criado neste PC</small>" : "");
+  return `${esc(destino)}${esc(arquivado)}${origem}`;
+}
+
 export function manifestsTable(rows) {
   const list = Array.isArray(rows) ? rows : [];
+  // A coluna só aparece no central, onde há PCs cadastrados.
+  const showDestination = list.some((r) => r.destination_installation_name || r.origin_installation_name);
   const body = list.length
     ? list
         .map((r) => {
@@ -102,14 +119,15 @@ export function manifestsTable(rows) {
           <td data-label="Data do carregamento">${data(r.scheduled_date)}</td>
           <td data-label="Código do romaneio"><strong>${esc(r.number)}</strong></td>
           <td data-label="Expedidor">${esc(r.expedidor || "—")}</td>
-          <td data-label="Status">${manifestStatusBadge(r)}</td>
+          <td data-label="Status">${manifestStatusBadge(r)}</td>${showDestination ? `
+          <td data-label="Dala/PC de destino">${manifestDestination(r)}</td>` : ""}
           <td data-label="Ações">${actions}</td>
           <td data-label="Operação">${operation}</td>
         </tr>`;
         })
         .join("")
     : '<tr><td colspan="6" class="empty-cell">Nenhum romaneio encontrado.</td></tr>';
-  return `<div class="panel table-wrap"><table class="manifests-table mobile-card-table"><thead><tr><th>Data do carregamento</th><th>Código do romaneio</th><th>Expedidor</th><th>Status</th><th>Ações</th><th>Operação</th></tr></thead><tbody>${body}</tbody></table></div>`;
+  return `<div class="panel table-wrap"><table class="manifests-table mobile-card-table"><thead><tr><th>Data do carregamento</th><th>Código do romaneio</th><th>Expedidor</th><th>Status</th>${showDestination ? "<th>Dala/PC de destino</th>" : ""}<th>Ações</th><th>Operação</th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
 export function deviceBadge(value) {

@@ -360,7 +360,11 @@ try {
         if (in_array($action, ["ROMANEIO_CRIADO", "ROMANEIO_ATUALIZADO", "ROMANEIO_CANCELADO"], true)) {
             $manifest = $manifestEventsRepository->salvarRomaneio($companyId, $entityId, $data);
             $truck = null;
-            if (is_array($data["truck"] ?? null)) {
+            if (!empty($manifest["locked"])) {
+                // [romaneios] Romaneio reatribuído a outro PC: a cópia antiga deste
+                // PC não altera caminhão, itens nem cancela a operação do novo PC.
+                $event["central_ignored"] = "ROMANEIO_REATRIBUIDO_A_OUTRO_PC";
+            } elseif (is_array($data["truck"] ?? null)) {
                 $truck = $manifestEventsRepository->salvarCaminhao((int) $manifest["id"], $data["truck"]);
             }
             if ($truck !== null && isset($data["items"]) && is_array($data["items"])) {
@@ -373,7 +377,7 @@ try {
                 );
             }
             $entityId = (int) $manifest["id"];
-            if ($action === "ROMANEIO_CANCELADO") {
+            if ($action === "ROMANEIO_CANCELADO" && empty($manifest["locked"])) {
                 $loadingEventsRepository->finalizarPorRomaneio($companyId, (int) $manifest["id"]);
             }
             $mappings[] = [
@@ -401,6 +405,11 @@ try {
                 $data,
             );
             $entityId = (int) $loading["id"];
+            if (!empty($loading["conflict"])) {
+                // [romaneios] Mesmo romaneio/caminhão já ativo em outra Dala: o
+                // carregamento deste PC nasce encerrado e a recusa fica auditada.
+                $event["central_ignored"] = (string) ($loading["ignored_reason"] ?? "CAMINHAO_JA_EM_CARREGAMENTO_EM_OUTRA_DALA");
+            }
             // O PC pode reenviar CARREGAMENTO_PREPARADO depois do ROMANEIO_CANCELADO
             // (fila fora de ordem). Sem isto o carregamento ficava "PREPARANDO" para
             // sempre na central, contando como ativo e travando o deploy.
@@ -441,13 +450,18 @@ try {
                 (int) ($data["source_carregamento_id"] ?? $entityId),
             );
             if ($loadingId > 0) {
+                // [romaneios] Evento atrasado não reabre carregamento encerrado no central.
+                $applied = true;
                 if ($action === "CARREGAMENTO_DALA_DESVINCULADO") {
-                    $loadingEventsRepository->desvincularDala($companyId, $loadingId);
+                    $applied = $loadingEventsRepository->desvincularDala($companyId, $loadingId);
                 } else {
                     $equipmentId = $findEquipment($companyId, $data);
                     if ($equipmentId) {
-                        $loadingEventsRepository->vincularDala($companyId, $loadingId, $equipmentId);
+                        $applied = $loadingEventsRepository->vincularDala($companyId, $loadingId, $equipmentId);
                     }
+                }
+                if (!$applied) {
+                    $event["central_ignored"] = "CARREGAMENTO_JA_FINALIZADO_NO_CENTRAL";
                 }
                 $entityId = $loadingId;
             }
@@ -484,8 +498,11 @@ try {
                             $manifestEventsRepository->sincronizarStatusCarregamento($companyId, $loadingId, $state);
                         }
                     } else {
-                        $loadingEventsRepository->atualizarEstado($companyId, $loadingId, $state);
-                        $manifestEventsRepository->sincronizarStatusCarregamento($companyId, $loadingId, $state);
+                        $loadingEventsRepository->atualizarEstado($companyId, $loadingId, $state)
+                            ? $manifestEventsRepository->sincronizarStatusCarregamento($companyId, $loadingId, $state)
+                            // [romaneios] Evento atrasado do PC sobre carregamento que o
+                            // central já encerrou ou cancelou: não reabre e fica auditado.
+                            : ($event["central_ignored"] = "CARREGAMENTO_JA_FINALIZADO_NO_CENTRAL");
                     }
                     $entityId = $loadingId;
                 }

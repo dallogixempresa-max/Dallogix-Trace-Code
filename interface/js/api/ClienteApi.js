@@ -6,10 +6,12 @@
  * controlado. Escritas nunca são repetidas automaticamente.
  */
 export class ErroApi extends Error {
-  constructor(message, { code = "API_ERROR", status = 0, url = "", cause = null } = {}) {
+  constructor(message, { code = "API_ERROR", status = 0, url = "", cause = null, serverCode = "" } = {}) {
     super(message);
     this.name = "ErroApi";
     this.code = code;
+    // Código de negócio enviado pelo servidor (ex.: REASSIGN_REQUIRED).
+    this.serverCode = String(serverCode || "");
     this.status = Number(status) || 0;
     this.url = url;
     this.cause = cause;
@@ -64,6 +66,7 @@ export async function erroRespostaHttp(response, fallback = "Não foi possível 
     code: `HTTP_${Number(response?.status) || 0}`,
     status: Number(response?.status) || 0,
     url: response?.url || "",
+    serverCode: typeof detalhe?.code === "string" ? detalhe.code : "",
   });
 }
 

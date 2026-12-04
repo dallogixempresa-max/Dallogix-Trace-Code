@@ -395,6 +395,12 @@ final class ServicoSincronizacaoRemota
                 $companyId,
                 $snapshot["romaneios_finalizados"] ?? [],
             ));
+            // [romaneios] Romaneios que o admin destinou a outro PC deixam de ser
+            // oferecidos aqui (central antigo não manda a lista).
+            $updated += count($this->repositorioRomaneios->removerRomaneiosReatribuidos(
+                $companyId,
+                $snapshot["romaneios_reatribuidos"] ?? [],
+            ));
 
             $adminId = $this->repositorioComandos->localizarIdAdministradorLocal($companyId);
             if ($adminId) {

@@ -234,6 +234,73 @@ final class RepositorioRomaneiosRemotos
         return $closed;
     }
 
+    /**
+     * [romaneios] Romaneios que o central destinou a outro PC. A cópia local só
+     * sai enquanto não foi carregada aqui: sem carregamento local, ainda
+     * IMPORTADO/AGUARDANDO e sem evento local pendente. Se o romaneio voltar a
+     * ser deste PC, chega de novo em romaneios_disponiveis.
+     *
+     * @param mixed $reassignedManifests lista recebida do central (inválidos são ignorados)
+     * @return list<int> romaneios locais removidos
+     */
+    public function removerRomaneiosReatribuidos(int $companyId, mixed $reassignedManifests): array
+    {
+        if (!is_array($reassignedManifests)) {
+            return [];
+        }
+        $find = $this->connection->prepare(
+            "SELECT r.id, r.number FROM romaneios r
+             WHERE r.company_id = :company_id AND r.remote_romaneio_id = :remote_id
+               AND r.status IN ('IMPORTADO', 'AGUARDANDO')
+               AND NOT EXISTS (SELECT 1 FROM carregamentos c WHERE c.romaneio_id = r.id)
+             LIMIT 1",
+        );
+        $deleteItems = $this->connection->prepare(
+            "DELETE FROM romaneio_itens WHERE romaneio_id = :romaneio_id AND company_id = :company_id",
+        );
+        $deleteTrucks = $this->connection->prepare("DELETE FROM romaneio_caminhoes WHERE romaneio_id = :romaneio_id");
+        $deleteManifest = $this->connection->prepare(
+            "DELETE FROM romaneios WHERE id = :id AND company_id = :company_id
+               AND status IN ('IMPORTADO', 'AGUARDANDO')
+               AND NOT EXISTS (SELECT 1 FROM carregamentos c WHERE c.romaneio_id = :loading_romaneio_id)",
+        );
+        $audit = $this->connection->prepare(
+            "INSERT INTO logs_auditoria (event_uuid, company_id, user_id, action, entity_type, entity_id, metadata, delivered_at)
+             VALUES (:event_uuid, :company_id, NULL, 'ROMANEIO_REATRIBUIDO', 'romaneio', :entity_id, :metadata, NOW(3))",
+        );
+
+        $removed = [];
+        foreach ($reassignedManifests as $manifest) {
+            $remoteId = is_array($manifest) ? (int) ($manifest["id"] ?? 0) : 0;
+            if ($remoteId < 1) {
+                continue;
+            }
+            $find->execute(["company_id" => $companyId, "remote_id" => $remoteId]);
+            $local = $find->fetch(PDO::FETCH_ASSOC);
+            $localId = (int) ($local["id"] ?? 0);
+            if ($localId < 1 || $this->fila->possuiEventoPendente($companyId, "romaneio", $localId)) {
+                continue;
+            }
+            $deleteItems->execute(["romaneio_id" => $localId, "company_id" => $companyId]);
+            $deleteTrucks->execute(["romaneio_id" => $localId]);
+            $deleteManifest->execute(["id" => $localId, "company_id" => $companyId, "loading_romaneio_id" => $localId]);
+            if ($deleteManifest->rowCount() !== 1) {
+                continue;
+            }
+            $audit->execute([
+                "event_uuid" => self::uuidV4(),
+                "company_id" => $companyId,
+                "entity_id" => $localId,
+                "metadata" => json_encode(
+                    ["automatic" => true, "origin" => "CENTRAL", "remote_romaneio_id" => $remoteId, "number" => (string) ($local["number"] ?? "")],
+                    JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR,
+                ),
+            ]);
+            $removed[] = $localId;
+        }
+        return $removed;
+    }
+
     private static function uuidV4(): string
     {
         $bytes = random_bytes(16);
