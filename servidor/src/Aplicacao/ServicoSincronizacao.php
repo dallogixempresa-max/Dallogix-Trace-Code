@@ -501,8 +501,6 @@ final class ServicoSincronizacao
             try {
                 $this->repositorioMapeamentos->aplicar([$event], (array) ($result["response"] ?? []));
                 $this->marcarComoEnviados([$event]);
-                $this->limparSnapshotRelatorio($event);
-                return ["processed" => true, "status" => "ENVIADO", "id" => $id];
             } catch (\Throwable $exception) {
                 $this->marcarComoFalha(
                     [$event],
@@ -518,6 +516,10 @@ final class ServicoSincronizacao
                     "http_code" => (int) ($result["http_code"] ?? 0),
                 ];
             }
+            // Fora do try acima: o evento já está ENVIADO. A limpeza do
+            // snapshot é só arrumação e não pode marcar falha nele.
+            $this->limparSnapshotRelatorio($event);
+            return ["processed" => true, "status" => "ENVIADO", "id" => $id];
         }
 
         $error = $result["error"];
@@ -849,10 +851,16 @@ final class ServicoSincronizacao
         if ($relativePath === "") {
             return;
         }
-        $removed = trace_remove_image_storage_file(
-            dirname(__DIR__, 3) . "/armazenamento",
-            $relativePath,
-        );
+        // No sync-worker o armazenamento é montado somente leitura: o unlink
+        // falha e, com o handler de avisos, vira ErrorException. Não propaga.
+        try {
+            $removed = trace_remove_image_storage_file(
+                dirname(__DIR__, 3) . "/armazenamento",
+                $relativePath,
+            );
+        } catch (\Throwable $exception) {
+            $removed = false;
+        }
         if ($removed === false) {
             error_log("Não foi possível remover o snapshot do PDF de romaneio já sincronizado.");
         }

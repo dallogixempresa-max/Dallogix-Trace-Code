@@ -108,13 +108,22 @@ final class RepositorioFilaSincronizacao
                  SET status = 'PROCESSANDO', processing_started_at = NOW(3), last_error = NULL
                  WHERE id = :id AND status IN ('PENDENTE', 'ERRO')",
             );
-            foreach ($events as $event) {
+            // Marca desta reserva: a falha só volta o evento para ERRO se ele
+            // ainda estiver reservado por esta tentativa (ver marcarComoFalha).
+            $reservation = $this->connection->prepare(
+                "SELECT processing_started_at FROM fila_sincronizacao WHERE id = :id",
+            );
+            foreach ($events as $index => $event) {
                 $update->execute(["id" => $event["id"]]);
                 if ($update->rowCount() !== 1) {
                     throw new RuntimeException("Não foi possível reservar evento de sincronização.");
                 }
                 $event["status"] = "PROCESSANDO";
                 $event["attempts"] = (int) $event["attempts"];
+                $reservation->execute(["id" => $event["id"]]);
+                $startedAt = $reservation->fetchColumn();
+                $reservation->closeCursor();
+                $events[$index]["processing_started_at"] = $startedAt === false ? null : $startedAt;
             }
             $this->connection->commit();
             return $events;
@@ -163,31 +172,62 @@ final class RepositorioFilaSincronizacao
         }
     }
 
-    /** @param list<array<string,mixed>> $events */
+    /**
+     * Volta para ERRO somente eventos ainda reservados por esta tentativa.
+     * Evento já ENVIADO, reserva vencida e reapanhada por outra tentativa ou
+     * linha que mudou no meio do envio é corrida benigna: não altera a linha
+     * (o dono atual decide), registra log informativo e não interrompe os
+     * demais eventos. Erro de banco continua lançando.
+     *
+     * @param list<array<string,mixed>> $events
+     */
     public function marcarComoFalha(array $events, string $error, bool $permanent): void
     {
         $incrementPermanentAttempts = $permanent ? 1 : 0;
         $this->connection->beginTransaction();
         try {
-            $failed = $this->connection->prepare(
-                "UPDATE fila_sincronizacao
+            $sql = "UPDATE fila_sincronizacao
                  SET status = 'ERRO', attempts = attempts + :increment_attempts,
                      transient_attempts = transient_attempts + 1,
                      last_error = :last_error,
                      available_at = DATE_ADD(NOW(), INTERVAL LEAST(POWER(2, LEAST(transient_attempts, 8)) * 5, 900) SECOND),
                      processing_started_at = NULL
-                 WHERE id = :id AND company_id = :company_id AND status = 'PROCESSANDO'",
+                 WHERE id = :id AND company_id = :company_id AND status = 'PROCESSANDO'";
+            $failed = $this->connection->prepare($sql);
+            $failedOwnReservation = $this->connection->prepare(
+                $sql . " AND processing_started_at = :processing_started_at",
+            );
+            $current = $this->connection->prepare(
+                "SELECT status FROM fila_sincronizacao WHERE id = :id AND company_id = :company_id",
             );
             foreach ($events as $event) {
-                $failed->execute([
+                $params = [
                     "id" => (int) $event["id"],
                     "company_id" => (int) $event["company_id"],
                     "last_error" => $error,
                     "increment_attempts" => $incrementPermanentAttempts,
-                ]);
-                if ($failed->rowCount() !== 1) {
-                    throw new RuntimeException("Evento de sincronização não está mais reservado para falha.");
+                ];
+                $startedAt = $event["processing_started_at"] ?? null;
+                if ($startedAt !== null && $startedAt !== "") {
+                    $statement = $failedOwnReservation;
+                    $params["processing_started_at"] = (string) $startedAt;
+                } else {
+                    // Chamador sem a marca da reserva: mantém a regra antiga.
+                    $statement = $failed;
                 }
+                $statement->execute($params);
+                if ($statement->rowCount() === 1) {
+                    continue;
+                }
+                $current->execute(["id" => (int) $event["id"], "company_id" => (int) $event["company_id"]]);
+                $status = $current->fetchColumn();
+                $current->closeCursor();
+                error_log(sprintf(
+                    "sync-worker: info: falha não aplicada ao evento %d (status atual %s); já entregue ou reservado por outra tentativa. Erro original: %s",
+                    (int) $event["id"],
+                    $status === false ? "inexistente" : (string) $status,
+                    mb_substr($error, 0, 300),
+                ));
             }
             $this->connection->commit();
         } catch (\Throwable $exception) {
