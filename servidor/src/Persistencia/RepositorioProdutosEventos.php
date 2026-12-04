@@ -420,7 +420,13 @@ final class RepositorioProdutosEventos
         }
 
         if (RegrasCatalogoProdutos::possuiRomaneioAtivo($this->connection, $companyId, $productId)) {
-            throw new RuntimeException(RegrasCatalogoProdutos::ERRO_ROMANEIO_ATIVO);
+            // O PC decidiu pela marca do último instantâneo; outra Dala pode ter
+            // posto o produto em romaneio ativo depois. Como nos conflitos de
+            // SKU/código, não exclui, avisa e segue o lote: o instantâneo
+            // seguinte recria o produto no PC. A API do Central recusa (409).
+            $this->avisos[] = "Produto {$productId} está em romaneio ativo no Central e não foi excluído; "
+                . "ele volta ao PC na próxima sincronização.";
+            return $productId;
         }
 
         $this->connection->prepare(

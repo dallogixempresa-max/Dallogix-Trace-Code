@@ -351,15 +351,16 @@ $pc->exec("UPDATE produtos SET central_romaneio_ativo = 0 WHERE id = 1");
 $r = chamarApiProdutos($pc, "DELETE", [], ["id" => "1"]);
 verificar($r["status"] === 200 && (int) $pc->query("SELECT COUNT(*) FROM produtos")->fetchColumn() === 0, "Produto sem romaneio ativo deve ser excluído.");
 $pc->exec("INSERT INTO produtos (id, company_id, code, name) VALUES (1, 1, 'P1', 'Produto')");
-// Central: o repositório de eventos recusa igual.
+// Central: o evento do PC não exclui produto em romaneio ativo, mas também
+// não derruba o lote (a marca do PC pode estar velha): avisa e segue.
 $pc->exec("INSERT INTO romaneios VALUES (3, 1, 'EM_CARREGAMENTO')");
 $pc->exec("INSERT INTO romaneio_itens VALUES (2, 1, 3, 1)");
-try {
-    (new RepositorioProdutosEventos($pc))->excluir(1, ["code" => "P1"], 1);
-    throw new LogicException("Central excluiu produto em romaneio ativo.");
-} catch (RuntimeException $exception) {
-    verificar($exception->getMessage() === RegrasCatalogoProdutos::ERRO_ROMANEIO_ATIVO, "Central deve recusar com a mesma mensagem do PC.");
-}
+$eventosProduto = new RepositorioProdutosEventos($pc);
+verificar($eventosProduto->excluir(1, ["code" => "P1"], 1) === 1
+    && (int) $pc->query("SELECT COUNT(*) FROM produtos WHERE id = 1")->fetchColumn() === 1,
+    "Central não exclui produto em romaneio ativo e não lança exceção no lote do PC.");
+$avisosExclusao = $eventosProduto->consumirAvisos();
+verificar(count($avisosExclusao) === 1 && str_contains($avisosExclusao[0], "romaneio ativo"), "A exclusão recusada vira aviso.");
 $pc->exec("DELETE FROM romaneio_itens WHERE id = 2");
 $pc->exec("DELETE FROM romaneios WHERE id = 3");
 

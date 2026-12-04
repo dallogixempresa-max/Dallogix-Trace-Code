@@ -352,6 +352,9 @@ try {
 
         if ($action === "PRODUTO_EXCLUIDO") {
             $entityId = $productEventsRepository->excluir($companyId, $data, $entityId);
+            foreach ($productEventsRepository->consumirAvisos() as $productWarning) {
+                $productWarnings[] = $productWarning;
+            }
         }
 
         if (in_array($action, ["ROMANEIO_CRIADO", "ROMANEIO_ATUALIZADO", "ROMANEIO_CANCELADO"], true)) {
