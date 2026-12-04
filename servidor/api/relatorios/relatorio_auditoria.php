@@ -192,15 +192,17 @@ if ($publishedStorageRoot !== false) {
         $publishedByInstallation = ValidadorRelatorioPublicado::publicadoPelaInstalacao(
             is_array($publishedManifestData) ? $publishedManifestData : null,
         );
-        // O Central não replica solicitacoes_imagens_evidencia: sem solicitações
-        // locais, a contagem de EXCESSO do PC (com as fotos Keyence) prevalece.
+        // As solicitações de EXCESSO são espelhadas do PC, mas um romaneio aberto
+        // durante o deploy (ou com evento na fila morta) tem só parte delas no
+        // Central. No PDF publicado pelo PC vale a contagem do PC, desde que o
+        // Central não tenha mais EXCESSO espelhados do que o PC declarou.
         $publishedEvidenceValid = is_array($publishedManifestData)
             && ValidadorRelatorioPublicado::contagensConferem(
                 $publishedManifestData,
                 $publishedNoReadCount,
                 $publishedExcessCount,
                 $publishedWrongProductCount,
-                $publishedExcessCount > 0,
+                !$publishedByInstallation && $publishedExcessCount > 0,
             )
             && is_string($publishedHash)
             && hash_equals((string) ($publishedManifestData["pdf_sha256"] ?? ""), $publishedHash);

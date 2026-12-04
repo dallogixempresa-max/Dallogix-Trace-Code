@@ -43,6 +43,9 @@ verificar(!Validador::contagensConferem($publicado, 1, 0, 1, false), "PRODUTO_IN
 // Onde as solicitações existem (verificável), a contagem precisa bater.
 verificar(Validador::contagensConferem($publicado, 1, 2, 0, true), "Contagem verificável igual deve ser aceita.");
 verificar(!Validador::contagensConferem($publicado, 1, 1, 0, true), "Contagem verificável divergente deve ser recusada.");
+// Romaneio aberto durante o deploy: o Central tem só parte dos EXCESSO do PC.
+verificar(Validador::contagensConferem($publicado, 1, 1, 0, false), "EXCESSO espelhado em parte não descarta o PDF do PC.");
+verificar(!Validador::contagensConferem($publicado, 1, 3, 0, false), "Central com mais EXCESSO que o PDF do PC indica PDF desatualizado.");
 // Versões antigas mantêm a regra anterior.
 verificar(Validador::contagensConferem(["version" => 1, "no_read_count" => 0, "evidence_count" => 0], 0, 0, 0, false), "Manifesto v1 sem incidentes deve continuar aceito.");
 
@@ -65,7 +68,7 @@ verificar(
     "A pendência 'foto não solicitada' só pode ser registrada no PC.",
 );
 verificar(
-    str_contains($report, 'ValidadorRelatorioPublicado::contagensConferem(') && str_contains($report, '$publishedExcessCount > 0,'),
+    str_contains($report, 'ValidadorRelatorioPublicado::contagensConferem(') && str_contains($report, '!$publishedByInstallation && $publishedExcessCount > 0,'),
     "O Central deve validar o PDF publicado sem recontar EXCESSO que não replica.",
 );
 verificar(!str_contains($report, '$publishedVersion'), "A versão do manifesto publicado é lida só pelo validador.");

@@ -207,6 +207,13 @@ $swapped["evidence_identity_sha256"] = str_repeat("f", 64);
 verificar(!ConferidorEvidenciasRelatorio::manifestoCorrespondeNoCentral($swapped, $centralCaptures), "Foto trocada no PDF é recusada.");
 verificar(!ConferidorEvidenciasRelatorio::manifestoCorrespondeNoCentral(["source_images" => []], $centralCaptures), "Manifesto sem identidade é recusado.");
 verificar(ConferidorEvidenciasRelatorio::manifestoCorrespondeNoCentral($pcManifest, []), "Central sem capturas espelhadas aceita a identidade como antes.");
+// Manifesto gravado por receber_relatorio_auditoria.php (sem source_images):
+// Central com só parte das capturas do PC continua servindo o PDF do PC.
+$receivedManifest = $laterPcManifest;
+unset($receivedManifest["source_images"]);
+$receivedManifest["source"] = "instalacao_local";
+verificar(ConferidorEvidenciasRelatorio::manifestoCorrespondeNoCentral($receivedManifest, $centralCaptures),
+    "PDF recebido do PC sem source_images não é descartado quando o Central tem só parte das capturas.");
 $reportSource = (string) file_get_contents(__DIR__ . "/../servidor/api/relatorios/relatorio_auditoria.php");
 verificar(str_contains($reportSource, 'ConferidorEvidenciasRelatorio::manifestoCorrespondeNoCentral($data, $manifestCaptures)'),
     "O relatório do Central usa a conferência sem ids do PC.");

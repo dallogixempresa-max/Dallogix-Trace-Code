@@ -5,10 +5,11 @@ namespace App\Aplicacao;
 /**
  * Confere, no Central, o manifesto do PDF de auditoria publicado pelo PC.
  *
- * O Central não replica as solicitações de captura (solicitacoes_imagens_evidencia),
- * então não consegue recontar as sacas a mais (EXCESSO) fotografadas no PC.
- * Quando não há solicitações replicadas, vale a contagem informada pelo PC,
- * desde que seja coerente (fotos de excesso <= excessos). As contagens que o
+ * As solicitações de captura de EXCESSO são espelhadas do PC, mas podem chegar
+ * só em parte (romaneio aberto durante o deploy, evento na fila morta). Para o
+ * PDF publicado pelo PC vale a contagem informada por ele, desde que seja
+ * coerente (fotos de excesso <= excessos) e não menor que a espelhada no
+ * Central. A regra estrita (igualdade) fica para PDF gerado no Central. As contagens que o
  * Central consegue verificar (SEM_LEITURA e PRODUTO_INCORRETO, pelas leituras)
  * continuam obrigatórias.
  */
@@ -29,7 +30,8 @@ final class ValidadorRelatorioPublicado
         $excessEvidence = (int) ($manifest["excess_evidence_count"] ?? -1);
         $excessMatches = $excessoVerificavel
             ? $publishedExcess === $excessCount && $excessEvidence >= 0 && $excessEvidence <= $excessCount
-            : $publishedExcess >= 0 && $excessEvidence >= 0 && $excessEvidence <= $publishedExcess;
+            : $publishedExcess >= 0 && $excessCount <= $publishedExcess
+                && $excessEvidence >= 0 && $excessEvidence <= $publishedExcess;
 
         $wrongEvidence = (int) ($manifest["wrong_product_evidence_count"] ?? -1);
         $wrongMatches = (int) ($manifest["wrong_product_count"] ?? -1) === $wrongProductCount

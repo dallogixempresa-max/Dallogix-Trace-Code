@@ -150,7 +150,12 @@ final class ConferidorEvidenciasRelatorio
             return false;
         }
         if (!is_array($manifest['source_images'] ?? null)) {
-            return false;
+            // Manifesto gravado por receber_relatorio_auditoria.php não traz a
+            // lista das fotos do PC: sem ela não há como saber se a diferença
+            // é só captura que ainda não chegou ao Central (romaneio aberto
+            // durante o deploy, fila morta, carregamento não resolvido).
+            // Mantém a regra anterior ao espelhamento: identidade válida basta.
+            return true;
         }
         $published = [];
         foreach ($manifest['source_images'] as $image) {
