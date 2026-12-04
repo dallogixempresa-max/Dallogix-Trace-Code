@@ -147,6 +147,59 @@ final class ServicoSincronizacao
         }
     }
 
+    /**
+     * Frente operacional: reenvia uma vez as ocorrências e os retornos já
+     * entregues. O Central antigo só os auditava; o Central atual grava a
+     * ocorrência e o retorno de forma idempotente pelo event_uuid.
+     */
+    public function reenfileirarOcorrenciasERetornosEnviadosUmaVez(): int
+    {
+        if (!function_exists("\\trace_e_instalacao_local") || !\trace_e_instalacao_local()) {
+            return 0;
+        }
+
+        $this->connection->beginTransaction();
+        try {
+            $marker = $this->connection->prepare(
+                "INSERT IGNORE INTO sync_backfill_runs (backfill_key)
+                 VALUES ('replay_ocorrencias_retornos_202612')",
+            );
+            $marker->execute();
+            if ($marker->rowCount() !== 1) {
+                $this->connection->commit();
+                return 0;
+            }
+
+            $requeue = $this->connection->prepare(
+                "UPDATE fila_sincronizacao
+                 SET status = 'PENDENTE', attempts = 0, transient_attempts = 0,
+                     last_error = NULL, available_at = NOW(), processing_started_at = NULL
+                 WHERE status = 'ENVIADO'
+                   AND ((aggregate_type = 'ocorrencia'
+                         AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.action'))
+                             IN ('OCORRENCIA_REGISTRADA', 'FALHA_SEM_LEITURA', 'PRODUTO_INCORRETO'))
+                     OR (aggregate_type = 'retorno'
+                         AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.action')) = 'RETORNO_REGISTRADO'))",
+            );
+            $requeue->execute();
+            $affected = $requeue->rowCount();
+
+            $saveCount = $this->connection->prepare(
+                "UPDATE sync_backfill_runs SET affected_events = :affected_events
+                 WHERE backfill_key = 'replay_ocorrencias_retornos_202612'",
+            );
+            $saveCount->execute(["affected_events" => $affected]);
+            $this->connection->commit();
+
+            return $affected;
+        } catch (\Throwable $exception) {
+            if ($this->connection->inTransaction()) {
+                $this->connection->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
     /** Recupera uma vez todos os eventos arquivados para a fila de envio automático. */
     public function reenfileirarEventosArquivadosUmaVez(): int
     {
@@ -569,6 +622,13 @@ final class ServicoSincronizacao
         if (is_array($payload) && ($payload["action"] ?? "") === "RELATORIO_AUDITORIA_PUBLICADO") {
             return $this->enviarRelatorioRemoto($event, $remoteUrl, $payload);
         }
+        // Frente operacional: a foto de falha sobe ao Central junto com o evento.
+        if (is_array($payload) && ($payload["action"] ?? "") === "KEYENCE_IMAGEM_EVIDENCIA_RECEBIDA") {
+            $imageResult = $this->enviarImagemEvidenciaRemota($event, $remoteUrl, $payload);
+            if ($imageResult !== null) {
+                return $imageResult;
+            }
+        }
 
         $body = json_encode([
             "event_uuid" => $event["event_uuid"],
@@ -648,12 +708,61 @@ final class ServicoSincronizacao
         );
     }
 
+    /**
+     * Frente operacional: envia o JPEG da foto de falha com o evento no
+     * cabeçalho X-Trace-Event. Retorna null para seguir com o JSON comum quando
+     * o arquivo não está disponível ou íntegro no PC, ou quando o Central ainda
+     * não aceita a foto (HTTP 415): o evento chega e a foto continua no PC.
+     *
+     * @param array<string,mixed> $payload
+     * @return array{ok:bool,error:string,http_code:int,response?:array<string,mixed>}|null
+     */
+    private function enviarImagemEvidenciaRemota(array $event, string $remoteUrl, array $payload): ?array
+    {
+        $data = is_array($payload["data"] ?? null) ? $payload["data"] : [];
+        $image = is_array($data["image"] ?? null) ? $data["image"] : [];
+        $expectedHash = strtolower(trim((string) ($image["sha256"] ?? "")));
+        $relativePath = trim((string) ($image["path"] ?? ""));
+        if (preg_match('/\A[a-f0-9]{64}\z/', $expectedHash) !== 1 || $relativePath === "") {
+            return null;
+        }
+        $path = trace_image_storage_path(dirname(__DIR__, 3) . "/armazenamento", $relativePath);
+        $size = $path === null ? false : filesize($path);
+        if ($path === null || $size === false || $size < 1 || $size > 10 * 1024 * 1024) {
+            return null;
+        }
+        $body = file_get_contents($path);
+        if (!is_string($body) || strlen($body) !== (int) $size || !hash_equals($expectedHash, hash("sha256", $body))) {
+            return null;
+        }
+        $eventJson = json_encode([
+            "event_uuid" => $event["event_uuid"],
+            "company_id" => $this->idEmpresaRemota($event),
+            "aggregate_type" => $event["aggregate_type"],
+            "aggregate_id" => (int) $event["aggregate_id"],
+            "payload" => $payload,
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $result = $this->clienteHttp->postarArquivo(
+            $remoteUrl,
+            $body,
+            $this->obterTokenRemoto((int) $event["company_id"]),
+            ["X-Trace-Event" => base64_encode($eventJson)],
+            "image/jpeg",
+        );
+        if ($result["ok"] !== true && (int) ($result["http_code"] ?? 0) === 415) {
+            return null;
+        }
+
+        return $result;
+    }
+
     /** @param list<array<string,mixed>> $events */
     private function loteContemRelatorio(array $events): bool
     {
         foreach ($events as $event) {
             $payload = json_decode((string) ($event["payload"] ?? ""), true);
-            if (is_array($payload) && ($payload["action"] ?? "") === "RELATORIO_AUDITORIA_PUBLICADO") {
+            // A foto de falha também vai em requisição própria (enviarEventoRemoto).
+            if (is_array($payload) && in_array($payload["action"] ?? "", ["RELATORIO_AUDITORIA_PUBLICADO", "KEYENCE_IMAGEM_EVIDENCIA_RECEBIDA"], true)) {
                 return true;
             }
         }

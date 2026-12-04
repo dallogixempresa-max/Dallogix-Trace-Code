@@ -22,6 +22,8 @@ require_once __DIR__ . "/../../src/Persistencia/RepositorioRomaneiosEventos.php"
 require_once __DIR__ . "/../../src/Persistencia/RepositorioStatusDispositivosEventos.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioUsuariosSincronizacao.php";
 
+require_once __DIR__ . "/../../src/Persistencia/RepositorioEventosOperacionaisSincronizados.php";
+
 use App\Aplicacao\InicializadorAcoesDala;
 use App\Aplicacao\ValidadorCodigoBarras;
 use App\Aplicacao\ServicoPreparacaoCarregamentoSincronizado;
@@ -30,6 +32,7 @@ use App\Persistencia\RepositorioAuditoriaEventosSincronizacao;
 use App\Persistencia\RepositorioCarregamentosEventos;
 use App\Persistencia\RepositorioComandosEventos;
 use App\Persistencia\RepositorioDalasEventos;
+use App\Persistencia\RepositorioEventosOperacionaisSincronizados;
 use App\Persistencia\RepositorioItensRomaneioSincronizacao;
 use App\Persistencia\RepositorioProdutosEventos;
 use App\Persistencia\RepositorioRomaneiosEventos;
@@ -52,6 +55,35 @@ if ($requestContentType === "application/pdf") {
     require __DIR__ . "/receber_relatorio_auditoria.php";
     exit();
 }
+// ===== Frente operacional (início): foto de falha enviada durante a operação =====
+// O PC envia a foto Keyence como JPEG, com o evento KEYENCE_IMAGEM_EVIDENCIA_RECEBIDA
+// no cabeçalho X-Trace-Event (JSON em base64). O evento segue o fluxo normal
+// abaixo e o tratador da evidência usa estes bytes. Central antigo responde 415
+// a este Content-Type e o PC reenvia o mesmo evento como JSON, sem a foto.
+$evidenceImageUpload = null;
+if ($requestContentType === "image/jpeg") {
+    $uploadedEvent = json_decode(
+        (string) base64_decode((string) ($_SERVER["HTTP_X_TRACE_EVENT"] ?? ""), true),
+        true,
+    );
+    $uploadedBytes = file_get_contents("php://input", false, null, 0, 10 * 1024 * 1024 + 1);
+    $uploadedPayload = is_array($uploadedEvent["payload"] ?? null) ? $uploadedEvent["payload"] : [];
+    if (
+        !is_array($uploadedEvent)
+        || ($uploadedPayload["action"] ?? "") !== "KEYENCE_IMAGEM_EVIDENCIA_RECEBIDA"
+        || !is_string($uploadedBytes) || $uploadedBytes === "" || strlen($uploadedBytes) > 10 * 1024 * 1024
+    ) {
+        responder_json(["error" => "Foto de evidência sincronizada inválida."], 422);
+    }
+    $evidenceImageUpload = [
+        "event" => $uploadedEvent,
+        "event_uuid" => strtolower(trim((string) ($uploadedEvent["event_uuid"] ?? ""))),
+        "bytes" => $uploadedBytes,
+    ];
+}
+$operationalEventsRepository = new RepositorioEventosOperacionaisSincronizados($pdo);
+$evidenceStorageRoot = dirname(__DIR__, 3) . "/armazenamento";
+// ===== Frente operacional (fim) =====
 $manifestItemsRepository = new RepositorioItensRomaneioSincronizacao($pdo);
 $auditEventsRepository = new RepositorioAuditoriaEventosSincronizacao($pdo);
 $loadingEventsRepository = new RepositorioCarregamentosEventos($pdo);
@@ -85,7 +117,7 @@ if ($installationEquipmentId !== null) {
         ], 409);
     }
 }
-$payload = ler_json_da_requisicao();
+$payload = $evidenceImageUpload !== null ? $evidenceImageUpload["event"] : ler_json_da_requisicao();
 $events = isset($payload["events"]) && is_array($payload["events"])
     ? $payload["events"]
     : [$payload];
@@ -205,6 +237,15 @@ $resolveLoadingId = static function (int $companyId, int $candidateId, int $sour
         $sourceId,
     );
 };
+// Frente operacional: carregamento central do evento pelo id remoto (PC novo)
+// ou pelo id local do PC (PC antigo, que não envia remote_carregamento_id).
+$resolveEventLoadingId = static function (int $companyId, array $data, int $fallbackSourceId = 0) use ($resolveLoadingId): ?int {
+    $remoteId = filter_var($data["remote_carregamento_id"] ?? null, FILTER_VALIDATE_INT);
+    $sourceId = filter_var($data["carregamento_id"] ?? $data["source_carregamento_id"] ?? null, FILTER_VALIDATE_INT);
+    $remoteId = $remoteId !== false && $remoteId > 0 ? (int) $remoteId : 0;
+    $sourceId = $sourceId !== false && $sourceId > 0 ? (int) $sourceId : $fallbackSourceId;
+    return $remoteId > 0 || $sourceId > 0 ? $resolveLoadingId($companyId, $remoteId, $sourceId) : null;
+};
 
 $pdo->beginTransaction();
 try {
@@ -256,6 +297,20 @@ try {
             "PARADA_FISICA_META_PRODUTO_CONFIRMADA",
             "QUANTIDADE_PLANEJADA_ATINGIDA",
             "PARADA_FISICA_META_ROMANEIO_CONFIRMADA",
+        ], true);
+        // Frente operacional: tratadores idempotentes por event_uuid, aplicados
+        // também no reenvio de um evento que um Central antigo só auditou.
+        $isReplaySafeEvent = $isReplaySafeEvent || in_array($action, [
+            "OCORRENCIA_REGISTRADA",
+            "FALHA_SEM_LEITURA",
+            "PRODUTO_INCORRETO",
+            "RETORNO_REGISTRADO",
+            "ALERTA_FIM_CARGA",
+            "IMAGEM_EVIDENCIA_SOLICITADA",
+            "EVIDENCIA_SEM_LEITURA_SOLICITADA",
+            "PRODUTO_INCORRETO_EVIDENCIA_SOLICITADA",
+            "KEYENCE_IMAGEM_EVIDENCIA_RECEBIDA",
+            "IMAGEM_EVIDENCIA_EXPIRADA",
         ], true);
         $eventKey = strtolower($eventUuid);
         $replay = array_key_exists($eventKey, $knownEventActions);
@@ -1259,6 +1314,119 @@ try {
             }
             $entityId = $actionsEquipmentId;
         }
+
+        // ===== Frente operacional (início) =====
+        // O que o PC registra durante a operação passa a existir também no
+        // Central (antes só ia para logs_auditoria): ocorrências, retornos,
+        // fotos de falha, alerta de fim de carga e comandos dados no PC.
+        $operationalSourceId = (int) ($event["aggregate_id"] ?? $eventPayload["entity_id"] ?? 0);
+        if ($entityType === "ocorrencia" && in_array($action, RepositorioEventosOperacionaisSincronizados::ACOES_OCORRENCIA, true)) {
+            $entityId = $operationalEventsRepository->registrarOcorrencia(
+                $companyId,
+                $installationId,
+                $resolveEventLoadingId($companyId, $data),
+                $operationalSourceId,
+                $eventUuid,
+                $action,
+                $data,
+            );
+        }
+        if ($action === "LEITURA_ERRO_SUBSTITUIDA") {
+            $replacementNote = trim((string) ($data["note"] ?? "")) !== ""
+                ? (string) $data["note"]
+                : "ERROR substituído por código válido na mesma saca.";
+            if (is_array($data["neutralized_occurrence_ids"] ?? null)) {
+                $operationalEventsRepository->neutralizarOcorrencias(
+                    $companyId,
+                    $installationId,
+                    $data["neutralized_occurrence_ids"],
+                    $replacementNote,
+                );
+            }
+            $replacementEvidenceLoadingId = (int) ($data["discarded_evidence_requests"] ?? 0) > 0 && $installationEquipmentId !== null
+                ? $resolveEventLoadingId($companyId, $data) : null;
+            if ($replacementEvidenceLoadingId !== null) {
+                $operationalEventsRepository->descartarEvidenciaSemLeitura(
+                    $replacementEvidenceLoadingId,
+                    (int) $installationEquipmentId,
+                    trim((string) ($data["sensor_event_uuid"] ?? "")),
+                    $replacementNote,
+                );
+            }
+        }
+        if ($action === "RETORNO_REGISTRADO" && $entityType === "retorno") {
+            $returnLoadingId = $resolveEventLoadingId($companyId, $data);
+            if ($returnLoadingId === null) {
+                throw new RuntimeException("Não foi possível localizar o carregamento do retorno sincronizado.");
+            }
+            $entityId = $operationalEventsRepository->registrarRetorno(
+                $companyId,
+                $returnLoadingId,
+                $eventUuid,
+                $data,
+                $operationalEventsRepository->localizarLeituraDeOrigem(
+                    $companyId,
+                    $returnLoadingId,
+                    trim((string) ($data["leitura_sync_event_uuid"] ?? "")),
+                    (int) ($data["leitura_id"] ?? 0),
+                ),
+            );
+        }
+        if ($entityType === "evidence_request" && is_array($data["evidence_request"] ?? null) && $installationEquipmentId !== null) {
+            $evidenceLoadingId = $resolveEventLoadingId($companyId, $data);
+            if ($evidenceLoadingId !== null) {
+                $evidenceRequestId = $operationalEventsRepository->registrarEvidencia(
+                    $companyId,
+                    (int) $installationEquipmentId,
+                    $evidenceLoadingId,
+                    $data["evidence_request"],
+                    is_array($data["image"] ?? null) ? $data["image"] : null,
+                    $evidenceImageUpload !== null && $evidenceImageUpload["event_uuid"] === $eventKey
+                        ? $evidenceImageUpload["bytes"] : null,
+                    $evidenceStorageRoot,
+                );
+                if ($evidenceRequestId !== null) {
+                    $entityId = $evidenceRequestId;
+                }
+            }
+        }
+        if ($action === "ALERTA_FIM_CARGA" && $entityType === "carregamento") {
+            // A auditoria passa a apontar o carregamento central e a guardar a
+            // mensagem em $.message, que é onde o monitoramento a lê.
+            $alertLoadingId = $resolveEventLoadingId($companyId, $data, $operationalSourceId);
+            if ($alertLoadingId !== null) {
+                $entityId = $alertLoadingId;
+            } else {
+                // Nunca ligar o aviso ao carregamento central de mesmo id de outra Dala.
+                $entityType = "carregamento_origem";
+            }
+            if (trim((string) ($data["message"] ?? "")) !== "") {
+                $event["message"] = trim((string) $data["message"]);
+            }
+        }
+        if (in_array($action, ["COMANDO_CLP_CONCLUIDO", "COMANDO_CLP_EXPIRADO"], true)
+            && $entityType === "solicitacao_comando_clp" && $installationEquipmentId !== null) {
+            $pcRemoteCommandId = filter_var($data["remote_command_id"] ?? null, FILTER_VALIDATE_INT);
+            $pcCommandLoadingId = $pcRemoteCommandId !== false && $pcRemoteCommandId > 0
+                ? null : $resolveEventLoadingId($companyId, $data);
+            if ($pcCommandLoadingId !== null) {
+                // Comando dado no PC: o Central guarda uma cópia já concluída para
+                // o histórico e o sentido da reversão. A auditoria não muda.
+                $operationalEventsRepository->registrarComandoDoPc(
+                    $companyId,
+                    $installationId,
+                    (int) $installationEquipmentId,
+                    $pcCommandLoadingId,
+                    $operationalSourceId,
+                    (string) ($data["command"] ?? ""),
+                    $action === "COMANDO_CLP_EXPIRADO" ? "ERRO" : strtoupper(trim((string) ($data["status"] ?? "ERRO"))),
+                    $data["message"] ?? ($action === "COMANDO_CLP_EXPIRADO" ? "Tempo de confirmação do gateway expirado." : null),
+                    $data["command_requested_at"] ?? null,
+                    $data["command_completed_at"] ?? null,
+                );
+            }
+        }
+        // ===== Frente operacional (fim) =====
 
         if ($action === "DALA_CADASTRADA" || $action === "DALA_ATUALIZADA") {
             $mappings[] = [
