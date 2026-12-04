@@ -71,13 +71,8 @@ if (trace_e_instalacao_local()) {
             $eventosSensorReenfileirados,
         ));
     }
-    $eventosOperacionaisReenfileirados = $sincronizacao->reenfileirarOcorrenciasERetornosEnviadosUmaVez();
-    if ($eventosOperacionaisReenfileirados > 0) {
-        fwrite(STDOUT, sprintf(
-            "sync-worker: ocorrências e retornos históricos reenfileirados=%d\n",
-            $eventosOperacionaisReenfileirados,
-        ));
-    }
+    // O reenvio único de ocorrências e retornos é feito por
+    // ServicoSincronizacaoRemota quando o Central anuncia a capacidade.
 }
 $summary = $sincronizacao->processarLote($batchSize);
 $remoteSummary = (new ServicoSincronizacaoRemota($connection))->sincronizarConfiguracaoDaInstalacao();

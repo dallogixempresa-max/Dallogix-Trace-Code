@@ -499,6 +499,9 @@ responder_json([
         // relatorios-config: o Central é a fonte das configurações da empresa.
         "configuracoes_empresa" => (new App\Persistencia\RepositorioConfiguracoesEmpresaSincronizadas($pdo))
             ->paraInstantaneo($companyId),
+        // Frente operacional: anuncia que este Central grava ocorrências e
+        // retornos do PC. Só então o PC reenvia o histórico já entregue.
+        "capacidades" => ["ocorrencias_retornos"],
         "sync_cursor" => $syncCursorValue,
         ...($errorLogCursor === null ? [] : ["error_log_cursor" => $errorLogCursor]),
         "sent_at" => date("c"),

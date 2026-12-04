@@ -16,6 +16,7 @@ use RuntimeException;
 use Throwable;
 
 require_once __DIR__ . "/ValidadorInstantaneoRemoto.php";
+require_once __DIR__ . "/ServicoSincronizacao.php";
 require_once __DIR__ . "/DetalhesHeartbeatInstalacao.php";
 require_once __DIR__ . "/DiagnosticoLocalPcIndustrial.php";
 require_once __DIR__ . "/ResumoFilaSincronizacaoPc.php";
@@ -89,6 +90,7 @@ final class ServicoSincronizacaoRemota
             $warnings = ValidadorInstantaneoRemoto::separarRomaneiosDisponiveisInvalidos($snapshot);
             ValidadorInstantaneoRemoto::validar($installation, $snapshot);
             $updated = $this->aplicarInstantaneo($installation, $snapshot, $warnings);
+            $this->reenviarHistoricoOperacionalSeSuportado($snapshot);
             $this->enviarSinaisDeVida(
                 $centralUrl,
                 $installationToken,
@@ -120,6 +122,28 @@ final class ServicoSincronizacaoRemota
                 "updated" => 0,
                 "error" => $exception->getMessage(),
             ];
+        }
+    }
+
+    /**
+     * Frente operacional: reenvia uma vez ocorrências e retornos já entregues
+     * só quando o Central valida o instantâneo e anuncia que os grava. Com
+     * Central antigo o marcador não é gravado e o reenvio espera a atualização.
+     */
+    private function reenviarHistoricoOperacionalSeSuportado(array $snapshot): void
+    {
+        $capabilities = $snapshot["capacidades"] ?? null;
+        if (!is_array($capabilities) || !in_array("ocorrencias_retornos", $capabilities, true)) {
+            return;
+        }
+        try {
+            $requeued = (new ServicoSincronizacao($this->connection))->reenfileirarOcorrenciasERetornosEnviadosUmaVez();
+            if ($requeued > 0) {
+                error_log(sprintf("sync-worker: ocorrências e retornos históricos reenfileirados=%d", $requeued));
+            }
+        } catch (Throwable $exception) {
+            // O reenvio é complementar: falha aqui não interrompe a sincronização.
+            error_log("Falha ao reenfileirar ocorrências e retornos: " . $exception->getMessage());
         }
     }
 

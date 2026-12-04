@@ -193,8 +193,22 @@ try {
 }
 
 verificar(
-    str_contains((string) file_get_contents(__DIR__ . "/../scripts/sync_worker.php"), '$sincronizacao->reenfileirarOcorrenciasERetornosEnviadosUmaVez()'),
-    "O worker reenvia uma vez as ocorrências e retornos já entregues ao Central antigo.",
+    !str_contains((string) file_get_contents(__DIR__ . "/../scripts/sync_worker.php"), '$sincronizacao->reenfileirarOcorrenciasERetornosEnviadosUmaVez()'),
+    "O worker não reenvia o histórico antes de saber se o Central grava ocorrências e retornos.",
+);
+$remoteSource = (string) file_get_contents(__DIR__ . "/../servidor/src/Aplicacao/ServicoSincronizacaoRemota.php");
+verificar(
+    preg_match('/aplicarInstantaneo\(\$installation, \$snapshot, \$warnings\);\s*\$this->reenviarHistoricoOperacionalSeSuportado\(\$snapshot\);/', $remoteSource) === 1
+        && str_contains($remoteSource, 'in_array("ocorrencias_retornos", $capabilities, true)'),
+    "O reenvio único só roda depois do instantâneo validado e com a capacidade anunciada pelo Central.",
+);
+verificar(
+    str_contains((string) file_get_contents(__DIR__ . "/../servidor/api/sincronizacao/sincronizacao_instalacao.php"), '"capacidades" => ["ocorrencias_retornos"]'),
+    "O Central anuncia que grava ocorrências e retornos.",
+);
+verificar(
+    str_contains((string) file_get_contents(__DIR__ . "/../servidor/src/Aplicacao/ServicoSincronizacao.php"), 'AND created_at >= NOW() - INTERVAL " . self::DIAS_REENVIO_OCORRENCIAS_RETORNOS . " DAY'),
+    "O reenvio único se limita ao histórico recente.",
 );
 
 echo "PC: ocorrências, retornos, fotos de falha, alerta e comandos saem com o que o Central precisa; a foto sobe durante a operação.\n";

@@ -27,6 +27,9 @@ final class ServicoSincronizacao
     private readonly RepositorioPayloadSincronizacao $payloadSincronizacao;
     private readonly RepositorioMapeamentosSincronizacao $repositorioMapeamentos;
     private readonly RepositorioInstalacaoLocal $repositorioInstalacaoLocal;
+    /** Janela do reenvio único de ocorrências e retornos já entregues. */
+    public const DIAS_REENVIO_OCORRENCIAS_RETORNOS = 30;
+
     private bool $configuracaoInstalacaoCarregada = false;
     /** @var array{company_id:?int,sync_token:?string}|null */
     private ?array $configuracaoInstalacao = null;
@@ -151,6 +154,12 @@ final class ServicoSincronizacao
      * Frente operacional: reenvia uma vez as ocorrências e os retornos já
      * entregues. O Central antigo só os auditava; o Central atual grava a
      * ocorrência e o retorno de forma idempotente pelo event_uuid.
+     *
+     * Só é chamado por ServicoSincronizacaoRemota depois que o instantâneo do
+     * Central anuncia a capacidade "ocorrencias_retornos": com Central antigo
+     * o marcador não é gravado e o reenvio fica para quando ele for atualizado.
+     * Limita-se aos últimos DIAS_REENVIO_OCORRENCIAS_RETORNOS dias para o
+     * histórico não atrasar a leitura e a contagem depois do deploy.
      */
     public function reenfileirarOcorrenciasERetornosEnviadosUmaVez(): int
     {
@@ -175,6 +184,7 @@ final class ServicoSincronizacao
                  SET status = 'PENDENTE', attempts = 0, transient_attempts = 0,
                      last_error = NULL, available_at = NOW(), processing_started_at = NULL
                  WHERE status = 'ENVIADO'
+                   AND created_at >= NOW() - INTERVAL " . self::DIAS_REENVIO_OCORRENCIAS_RETORNOS . " DAY
                    AND ((aggregate_type = 'ocorrencia'
                          AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.action'))
                              IN ('OCORRENCIA_REGISTRADA', 'FALHA_SEM_LEITURA', 'PRODUTO_INCORRETO'))
