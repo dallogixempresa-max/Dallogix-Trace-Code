@@ -27,6 +27,36 @@ final class RegrasCatalogoProdutos
     }
 
     /**
+     * SKU aceito pelo Central para um produto local gravado antes da validação
+     * na origem. Determinístico (mesmo SKU a cada reenvio do evento): troca os
+     * caracteres recusados por "-" e acrescenta "_" + id local.
+     */
+    public static function corrigirCodigo(string $code, int $localId): string
+    {
+        if (self::codigoValido($code)) {
+            return $code;
+        }
+        $suffix = "_" . $localId;
+        $base = trim((string) preg_replace('/[^A-Za-z0-9À-ÿ _.,\/-]+/u', "-", $code), " -");
+        $base = mb_substr($base, 0, 80 - strlen($suffix));
+        $fixed = $base . $suffix;
+        if ($base === "" || !self::codigoValido($fixed)) {
+            $fixed = "SKU-" . strtoupper(substr(sha1($code), 0, 10)) . $suffix;
+        }
+
+        return $fixed;
+    }
+
+    /** SKU de um produto local que cedeu o próprio SKU no instantâneo. */
+    public static function liberarCodigo(string $code, int $localId): string
+    {
+        $suffix = "_" . $localId;
+        $fixed = mb_substr($code, 0, 80 - strlen($suffix)) . $suffix;
+
+        return self::codigoValido($fixed) ? $fixed : self::corrigirCodigo($fixed, $localId);
+    }
+
+    /**
      * SKU automático único entre todas as instalações. O antigo "SKU" + id
      * local repetia o mesmo código em PCs diferentes e no Central, e o Central
      * juntava produtos distintos num só.

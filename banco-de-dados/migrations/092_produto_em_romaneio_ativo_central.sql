@@ -4,6 +4,9 @@
 
 SET NAMES utf8mb4;
 
+-- Uma execução interrompida entre o CREATE e o DROP não pode travar a próxima.
+DROP PROCEDURE IF EXISTS trace_produto_em_romaneio_ativo_central;
+
 DELIMITER //
 CREATE PROCEDURE trace_produto_em_romaneio_ativo_central()
 BEGIN
@@ -19,4 +22,4 @@ END//
 DELIMITER ;
 
 CALL trace_produto_em_romaneio_ativo_central();
-DROP PROCEDURE trace_produto_em_romaneio_ativo_central;
+DROP PROCEDURE IF EXISTS trace_produto_em_romaneio_ativo_central;

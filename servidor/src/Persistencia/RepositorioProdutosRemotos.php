@@ -7,6 +7,8 @@ namespace App\Persistencia;
 use PDO;
 use PDOException;
 
+require_once __DIR__ . "/RegrasCatalogoProdutos.php";
+
 /** Aplica snapshots de produtos e protege alterações locais ainda pendentes. */
 final class RepositorioProdutosRemotos
 {
@@ -139,8 +141,10 @@ final class RepositorioProdutosRemotos
                             // Libera o SKU. O dono recebe o próprio SKU quando o
                             // produto dele for aplicado, ou fica inativo por ter
                             // saído do Central.
+                            // Sufixo "_" + id: o SKU liberado continua aceito
+                            // pela validação de produtos.php e pelo Central.
                             $releaseCode->execute([
-                                "code" => mb_substr((string) $codeOwner["code"], 0, 50) . "~" . $ownerId,
+                                "code" => RegrasCatalogoProdutos::liberarCodigo((string) $codeOwner["code"], $ownerId),
                                 "active" => $ownerInSnapshot ? (int) $codeOwner["active"] : 0,
                                 "id" => $ownerId,
                                 "company_id" => $companyId,

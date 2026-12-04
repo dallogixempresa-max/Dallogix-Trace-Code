@@ -210,7 +210,11 @@ if ($_SERVER["REQUEST_METHOD"] === "PUT") {
         json_response(["error" => "Produto não informado."], 422);
     }
     $find = $pdo->prepare(
-        "SELECT id, code FROM produtos WHERE id = :id AND company_id = :company_id LIMIT 1",
+        "SELECT p.id, p.code,
+                COALESCE((SELECT cp.barcode FROM codigos_produtos cp
+                          WHERE cp.company_id = p.company_id AND cp.product_id = p.id
+                          ORDER BY cp.id LIMIT 1), '') AS barcode
+         FROM produtos p WHERE p.id = :id AND p.company_id = :company_id LIMIT 1",
     );
     $find->execute(["id" => $productId, "company_id" => $usuarioAtor["company_id"]]);
     $productBeforeUpdate = $find->fetch();
@@ -247,17 +251,24 @@ if ($_SERVER["REQUEST_METHOD"] === "PUT") {
         if ($barcode !== "") {
             $syncBarcode($pdo, (int) $usuarioAtor["company_id"], $productId, $barcode);
         }
+        // previous_code: o Central acha o mesmo produto quando o SKU muda
+        // antes de o PC conhecer o id dele no Central. previous_barcode: o
+        // Central troca só esse código, sem substituir a lista inteira.
+        $updateEventPayload = ["name" => $name];
+        if ($code !== "" && $code !== (string) $productBeforeUpdate["code"]) {
+            $updateEventPayload["previous_code"] = (string) $productBeforeUpdate["code"];
+        }
+        $previousBarcode = (string) $productBeforeUpdate["barcode"];
+        if ($barcode !== "" && $barcode !== $previousBarcode) {
+            $updateEventPayload["previous_barcode"] = $previousBarcode;
+        }
         record_operational_event(
             $pdo,
             $usuarioAtor,
             "PRODUTO_ATUALIZADO",
             "produto",
             $productId,
-            // previous_code: o Central acha o mesmo produto quando o SKU muda
-            // antes de o PC conhecer o id dele no Central.
-            $code !== "" && $code !== (string) $productBeforeUpdate["code"]
-                ? ["name" => $name, "previous_code" => (string) $productBeforeUpdate["code"]]
-                : ["name" => $name],
+            $updateEventPayload,
         );
         $pdo->commit();
     } catch (PDOException $exception) {

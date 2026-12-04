@@ -21,18 +21,38 @@ final class RepositorioProdutosEventos
     {
     }
 
+    /**
+     * Conflitos de SKU ou de código de barras que só aparecem no Central (o PC
+     * não conhece os produtos das outras Dalas ainda não puxados). O evento é
+     * aceito sem o valor em conflito, para não prender a fila do PC; o
+     * instantâneo devolve ao PC o valor que ficou no Central.
+     *
+     * @var list<string>
+     */
+    private array $avisos = [];
+
+    /** @return list<string> */
+    public function consumirAvisos(): array
+    {
+        $avisos = $this->avisos;
+        $this->avisos = [];
+
+        return $avisos;
+    }
+
     /** @param array<string,mixed> $data */
     public function salvar(int $companyId, array $data): int
     {
         // PC novo informa o id do produto no Central (ou o SKU anterior):
-        // a edição de SKU e de códigos de barras atualiza o mesmo produto.
-        // PC antigo não manda esses campos e segue pelo código, como antes.
+        // a edição de SKU atualiza o mesmo produto. PC antigo não manda esses
+        // campos e segue pelo código, como antes.
         $editedId = $this->localizarProdutoEditado($companyId, $data);
-        if ($editedId !== null) {
-            return $this->atualizarProdutoEditado($companyId, $editedId, $data);
-        }
+        $productId = $editedId !== null
+            ? $this->atualizarProdutoEditado($companyId, $editedId, $data)
+            : $this->salvarVarios($companyId, [$data])[0];
+        $this->trocarCodigoDeBarras($companyId, $productId, $data);
 
-        return $this->salvarVarios($companyId, [$data])[0];
+        return $productId;
     }
 
     /** @param array<string,mixed> $data */
@@ -64,7 +84,14 @@ final class RepositorioProdutosEventos
         return null;
     }
 
-    /** @param array<string,mixed> $data */
+    /**
+     * Atualiza SKU, nome, categoria e ativo do produto já identificado. Os
+     * códigos de barras não são tocados aqui: só mudam quando a edição do PC
+     * trocou o código (trocarCodigoDeBarras), para uma lista desatualizada do
+     * PC não apagar códigos incluídos pelo admin ou por outra Dala.
+     *
+     * @param array<string,mixed> $data
+     */
     private function atualizarProdutoEditado(int $companyId, int $productId, array $data): int
     {
         $item = $this->normalizarProduto($data);
@@ -72,14 +99,18 @@ final class RepositorioProdutosEventos
             "SELECT id FROM produtos WHERE company_id = :company_id AND code = :code AND id <> :id LIMIT 1",
         );
         $codeOwner->execute(["company_id" => $companyId, "code" => $item["code"], "id" => $productId]);
+        $setCode = "code = :code, ";
+        $params = ["code" => $item["code"]];
         if ($codeOwner->fetchColumn() !== false) {
-            throw new RuntimeException("O SKU {$item["code"]} já pertence a outro produto no Central.");
+            $this->avisos[] = "SKU {$item["code"]} já pertence a outro produto no Central; "
+                . "o produto {$productId} manteve o SKU anterior e recebeu as demais alterações.";
+            $setCode = "";
+            $params = [];
         }
         $this->connection->prepare(
-            "UPDATE produtos SET code = :code, name = :name, category = :category, active = :active
+            "UPDATE produtos SET {$setCode}name = :name, category = :category, active = :active
              WHERE id = :id AND company_id = :company_id",
-        )->execute([
-            "code" => $item["code"],
+        )->execute($params + [
             "name" => $item["name"],
             "category" => $item["category"],
             "active" => $item["active"],
@@ -87,49 +118,48 @@ final class RepositorioProdutosEventos
             "company_id" => $companyId,
         ]);
 
-        if (!is_array($data["barcodes"] ?? null)) {
-            $this->salvarCodigoDeBarras($companyId, $productId, $item["barcode"]);
-            return $productId;
+        return $productId;
+    }
+
+    /**
+     * Troca de código de barras feita no PC (previous_barcode -> barcode):
+     * remove só o código que saiu e inclui o novo, sem substituir a lista.
+     * Código novo de outro produto não muda de dono: o produto fica com o
+     * anterior e o instantâneo o devolve ao PC.
+     *
+     * @param array<string,mixed> $data
+     */
+    private function trocarCodigoDeBarras(int $companyId, int $productId, array $data): void
+    {
+        if (!array_key_exists("previous_barcode", $data)) {
+            return;
         }
-        $barcodes = array_values(array_unique(array_filter(
-            array_map(static fn (mixed $barcode): string => trim((string) $barcode), $data["barcodes"]),
-            static fn (string $barcode): bool => $barcode !== "",
-        )));
-        if ($barcodes === []) {
-            return $productId;
-        }
-        // A lista do PC é a fonte de verdade do produto editado: o código
-        // trocado sai do Central e não volta ao PC pelo instantâneo.
-        $current = $this->connection->prepare(
-            "SELECT barcode FROM codigos_produtos WHERE company_id = :company_id AND product_id = :product_id",
-        );
-        $current->execute(["company_id" => $companyId, "product_id" => $productId]);
-        $delete = $this->connection->prepare(
-            "DELETE FROM codigos_produtos
-             WHERE company_id = :company_id AND product_id = :product_id AND barcode = :barcode",
-        );
-        foreach ($current->fetchAll(PDO::FETCH_COLUMN) as $oldBarcode) {
-            if (!in_array((string) $oldBarcode, $barcodes, true)) {
-                $delete->execute(["company_id" => $companyId, "product_id" => $productId, "barcode" => $oldBarcode]);
-            }
+        $previous = trim((string) $data["previous_barcode"]);
+        $barcode = trim((string) ($data["barcode"] ?? ""));
+        if ($barcode === "" || $previous === $barcode) {
+            return;
         }
         $owner = $this->connection->prepare(
             "SELECT product_id FROM codigos_produtos WHERE company_id = :company_id AND barcode = :barcode LIMIT 1",
         );
-        $insert = $this->connection->prepare(
-            "INSERT INTO codigos_produtos (company_id, product_id, barcode) VALUES (:company_id, :product_id, :barcode)",
-        );
-        foreach ($barcodes as $barcode) {
-            $owner->execute(["company_id" => $companyId, "barcode" => $barcode]);
-            $ownerId = $owner->fetchColumn();
-            if ($ownerId === false) {
-                $insert->execute(["company_id" => $companyId, "product_id" => $productId, "barcode" => $barcode]);
-            } elseif ((int) $ownerId !== $productId) {
-                throw new RuntimeException("O código de barras {$barcode} já pertence a outro produto no Central.");
-            }
+        $owner->execute(["company_id" => $companyId, "barcode" => $barcode]);
+        $ownerId = $owner->fetchColumn();
+        if ($ownerId !== false && (int) $ownerId !== $productId) {
+            $this->avisos[] = "Código de barras {$barcode} já pertence a outro produto no Central; "
+                . "o produto {$productId} manteve os códigos anteriores.";
+            return;
         }
-
-        return $productId;
+        if ($ownerId === false) {
+            $this->connection->prepare(
+                "INSERT INTO codigos_produtos (company_id, product_id, barcode) VALUES (:company_id, :product_id, :barcode)",
+            )->execute(["company_id" => $companyId, "product_id" => $productId, "barcode" => $barcode]);
+        }
+        if ($previous !== "") {
+            $this->connection->prepare(
+                "DELETE FROM codigos_produtos
+                 WHERE company_id = :company_id AND product_id = :product_id AND barcode = :barcode",
+            )->execute(["company_id" => $companyId, "product_id" => $productId, "barcode" => $previous]);
+        }
     }
 
     /**
