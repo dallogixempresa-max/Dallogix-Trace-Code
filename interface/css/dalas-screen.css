@@ -645,3 +645,24 @@ body .dalas-screen-v2 .dala-action-v2 {
 .dalas-screen-v2 .dala-grid-head-v2 > div:last-child {
   text-align: center;
 }
+
+/* Dalas/PCs: PCs industriais da empresa, vistos pelo administrador no Central. */
+.industrial-pcs-section {
+  margin-top: 24px;
+}
+.industrial-pcs-section .industrial-pc-link-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.industrial-pcs-section .industrial-pc-status {
+  font-weight: 600;
+}
+.industrial-pcs-section .industrial-pc-status.is-online {
+  color: var(--success, #15803d);
+}
+.industrial-pcs-section .industrial-pc-status.is-blocked,
+.industrial-pcs-section .industrial-pc-status.is-error {
+  color: var(--danger, #b91c1c);
+}

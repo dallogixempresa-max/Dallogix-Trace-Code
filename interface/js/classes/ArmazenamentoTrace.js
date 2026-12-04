@@ -762,6 +762,21 @@ export class ArmazenamentoTrace {
       equipmentId,
     );
   }
+  unassignIndustrialEquipment(installationId) {
+    return this.delegarParaServico(
+      this.obterServicoInstalacoesIndustriais,
+      "unassignIndustrialEquipment",
+      installationId,
+    );
+  }
+  renameIndustrialInstallation(installationId, name) {
+    return this.delegarParaServico(
+      this.obterServicoInstalacoesIndustriais,
+      "renameIndustrialInstallation",
+      installationId,
+      name,
+    );
+  }
   revokeIndustrialAccess(installationId) {
     return this.delegarParaServico(
       this.obterServicoInstalacoesIndustriais,

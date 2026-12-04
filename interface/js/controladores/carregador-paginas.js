@@ -18,6 +18,19 @@ export function criarCarregadorPaginas({
     });
   }
 
+  // Dalas/PCs: o administrador da empresa vê os PCs industriais (inclusive
+  // sem Dala, bloqueados e arquivados) na tela de Dalas. Falha aqui não
+  // impede a lista de Dalas; o erro aparece na própria seção.
+  async function carregarPcsIndustriaisDaEmpresa() {
+    if (obterPerfil() !== "ADMIN_EMPRESA" || obterModoInstalacao() !== "central") return;
+    try {
+      await store.loadIndustrialInstallations();
+      store.state.industrialInstallationsError = "";
+    } catch (error) {
+      store.state.industrialInstallationsError = error?.message || "Não foi possível carregar os PCs industriais.";
+    }
+  }
+
   const carregadoresIniciais = {
     dashboard: () => [store.loadEquipments(), store.loadDalaStatuses()],
     manifests: () => [store.loadManifests()],
@@ -44,7 +57,7 @@ export function criarCarregadorPaginas({
       store.loadSyncStatus(),
       store.loadDalaStatuses(),
     ],
-    dalas: () => [store.loadEquipments(), store.loadDalaStatuses()],
+    dalas: () => [store.loadEquipments(), store.loadDalaStatuses(), carregarPcsIndustriaisDaEmpresa()],
     dala: () => [carregarDetalheDala(idDaConsulta())],
     "dala-edit": () => [store.loadEquipment(idDaConsulta())],
     "error-logs": () => [store.loadErrorLogs(), store.loadTechnicalDiagnostics()],
@@ -63,7 +76,7 @@ export function criarCarregadorPaginas({
     ],
     products: () => [store.loadProducts({ force: true })],
     alerts: () => [store.loadAlertMonitoring(), store.loadSyncStatus()],
-    dalas: () => [carregarStatusEquipamentos()],
+    dalas: () => [carregarStatusEquipamentos(), carregarPcsIndustriaisDaEmpresa()],
     dala: () => [store.loadDalaCommandHistory(idDaConsulta())],
     users: () => [store.loadUsers()],
     settings: () => [store.loadDeviceStatuses(), store.loadSyncStatus()],
