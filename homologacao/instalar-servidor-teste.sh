@@ -6,8 +6,15 @@
 #   bash instalar-servidor-teste.sh homolog.trace.dallogix.com
 #   TRACE_ATRAS_CLOUDFLARE=1 bash instalar-servidor-teste.sh trace.santocloud.com.br
 #
+# Atrás do Cloudflare (TRACE_ATRAS_CLOUDFLARE=1) o Cloudflare deve usar SSL
+# "Full (strict)": a VM serve HTTPS com o certificado de origem do Cloudflare
+# (TRACE_CLOUDFLARE_ORIGIN_CERT / TRACE_CLOUDFLARE_ORIGIN_KEY, padrão
+# /etc/caddy/cloudflare-origem.pem e .key) e as portas 80/443 só aceitam as
+# faixas de IP do Cloudflare.
+#
 # Pode ser executado de novo sem perder nada: cada etapa pula o que já existe.
-# Ele NUNCA toca a produção; tudo fica nesta VM.
+# Ele NUNCA toca a produção: antes de qualquer mudança no host confere que esta
+# VM não tem instalação, .env ou Caddyfile da produção.
 set -euo pipefail
 # O sudo não inclui /usr/local/bin, onde algumas VMs têm o Docker.
 export PATH="/usr/local/sbin:/usr/local/bin:$PATH"
@@ -26,6 +33,53 @@ known_hosts="$key_dir/github_known_hosts"
   echo "O endereço não pode ser o da produção." >&2
   exit 2
 }
+
+# --- Travas antes de qualquer mudança no host (início) ---
+# Recusa a VM se houver sinal de produção: .env sem TRACE_AMBIENTE=homologacao
+# ou com APP_URL da produção, clone de outro repositório ou Caddyfile da
+# produção. Nada no host é alterado antes desta conferência.
+homolog_env_valor() {
+  awk -F= -v k="$2" '$1 == k { sub(/^[^=]*=/, ""); gsub(/^[[:space:]"\047]+|[[:space:]"\047]+$/, ""); print; exit }' "$1"
+}
+homolog_verificar_host_de_teste() {
+  local git_root="$1" app_root="$2" caddyfile="$3" env_file ambiente app_url origem
+  for env_file in "$git_root/.env" "$app_root/.env"; do
+    [[ -f "$env_file" ]] || continue
+    ambiente="$(homolog_env_valor "$env_file" TRACE_AMBIENTE)"
+    app_url="$(homolog_env_valor "$env_file" APP_URL | tr '[:upper:]' '[:lower:]')"
+    if [[ "$ambiente" != "homologacao" ]]; then
+      echo "ERRO: $env_file existe sem TRACE_AMBIENTE=homologacao; esta VM parece ser a produção. Nada foi alterado." >&2
+      return 3
+    fi
+    if [[ "$app_url" =~ ://trace\.dallogix\.com(/|:|$) ]]; then
+      echo "ERRO: $env_file tem APP_URL da produção ($app_url). Nada foi alterado." >&2
+      return 3
+    fi
+  done
+  if [[ -d "$git_root/.git" ]]; then
+    origem="$(git -C "$git_root" config --get remote.origin.url 2>/dev/null || true)"
+    if [[ "$origem" != *Dallogix-Trace-Homologacao* ]]; then
+      echo "ERRO: $git_root é um clone de outro repositório ($origem); esta VM não é a de teste. Nada foi alterado." >&2
+      return 3
+    fi
+  fi
+  if [[ -f "$caddyfile" ]] && grep -Eiq '(^|[^a-z0-9.-])trace\.dallogix\.com([^a-z0-9.-]|$)' "$caddyfile"; then
+    echo "ERRO: $caddyfile serve trace.dallogix.com (produção). Nada foi alterado." >&2
+    return 3
+  fi
+  return 0
+}
+homolog_verificar_host_de_teste "$root_dir" /opt/dallogix-trace /etc/caddy/Caddyfile || exit 3
+
+atras_cloudflare="${TRACE_ATRAS_CLOUDFLARE:-0}"
+origem_cert="${TRACE_CLOUDFLARE_ORIGIN_CERT:-/etc/caddy/cloudflare-origem.pem}"
+origem_key="${TRACE_CLOUDFLARE_ORIGIN_KEY:-/etc/caddy/cloudflare-origem.key}"
+if [[ "$atras_cloudflare" == "1" && ( ! -s "$origem_cert" || ! -s "$origem_key" ) ]]; then
+  echo "ERRO: atrás do Cloudflare a origem precisa de HTTPS (SSL Full strict)." >&2
+  echo "Gere um Origin Certificate no Cloudflare e grave em $origem_cert e $origem_key. Nada foi alterado." >&2
+  exit 2
+fi
+# --- Travas antes de qualquer mudança no host (fim) ---
 
 echo "== 0/7 Memória de troca (VMs pequenas) =="
 mem_mb="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
@@ -53,29 +107,64 @@ if ! command -v caddy >/dev/null 2>&1; then
   dnf -y -q copr enable @caddy/caddy epel-9-"$(uname -m)" || dnf -y -q copr enable @caddy/caddy
   dnf -y -q install caddy
 fi
-# Domínio com proxy do Cloudflare em SSL "Flexível": o Cloudflare faz o HTTPS e
-# fala com a VM pela porta 80. Nesse caso use TRACE_ATRAS_CLOUDFLARE=1 para o
-# Caddy não redirecionar para HTTPS (o que causaria um laço de redirecionamento).
-if [[ "${TRACE_ATRAS_CLOUDFLARE:-0}" == "1" ]]; then
-  site_caddy="http://$dominio"
-else
-  site_caddy="$dominio"
+# --- HTTPS na origem e acesso restrito ao Cloudflare (início) ---
+# Atrás do Cloudflare: SSL "Full (strict)" com o certificado de origem; as
+# portas 80/443 só aceitam as faixas de IP publicadas pelo Cloudflare, então
+# ninguém chega à origem direto pelo IP da VM. Sem Cloudflare o Caddy emite o
+# certificado sozinho (Let's Encrypt), o que exige a porta 80 aberta.
+site_caddy="$dominio"
+tls_caddy=""
+if [[ "$atras_cloudflare" == "1" ]]; then
+  faixas_cloudflare="$(curl -fsSL https://www.cloudflare.com/ips-v4; echo; curl -fsSL https://www.cloudflare.com/ips-v6)"
+  faixas_validas="$(grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$|^[0-9a-fA-F:]+:[0-9a-fA-F:]*/[0-9]{1,3}$' <<< "$faixas_cloudflare" || true)"
+  [[ "$(grep -c . <<< "$faixas_validas")" -ge 5 ]] || {
+    echo "ERRO: não foi possível obter as faixas de IP do Cloudflare; Caddy e firewall não foram alterados." >&2
+    exit 2
+  }
+  chown root:caddy "$origem_key" 2>/dev/null || true
+  chmod 640 "$origem_key"
+  tls_caddy="	tls $origem_cert $origem_key"
 fi
 cat > /etc/caddy/Caddyfile <<EOF
 $site_caddy {
+$tls_caddy
 	encode gzip
 	reverse_proxy 127.0.0.1:8080
 }
 EOF
 systemctl enable --now firewalld
-firewall-cmd --quiet --permanent --add-service=http
-firewall-cmd --quiet --permanent --add-service=https
+if [[ "$atras_cloudflare" == "1" ]]; then
+  firewall-cmd --quiet --permanent --remove-service=http || true
+  firewall-cmd --quiet --permanent --remove-service=https || true
+  zonas_firewall=" $(firewall-cmd --permanent --get-zones) "
+  [[ "$zonas_firewall" == *" trace-cloudflare "* ]] || firewall-cmd --quiet --permanent --new-zone=trace-cloudflare
+  for faixa in $(firewall-cmd --permanent --zone=trace-cloudflare --list-sources); do
+    firewall-cmd --quiet --permanent --zone=trace-cloudflare --remove-source="$faixa"
+  done
+  while read -r faixa; do
+    firewall-cmd --quiet --permanent --zone=trace-cloudflare --add-source="$faixa"
+  done <<< "$faixas_validas"
+  firewall-cmd --quiet --permanent --zone=trace-cloudflare --add-service=https
+else
+  firewall-cmd --quiet --permanent --add-service=http
+  firewall-cmd --quiet --permanent --add-service=https
+fi
 firewall-cmd --quiet --reload
+# --- HTTPS na origem e acesso restrito ao Cloudflare (fim) ---
 
 echo "== 3/7 Chave de leitura do repositório de teste =="
 install -d -m 700 "$key_dir"
 [[ -f "$key_file" ]] || ssh-keygen -q -t ed25519 -N '' -C "homologacao-trace" -f "$key_file"
-curl -fsSL https://api.github.com/meta | jq -r '.ssh_keys[] | "github.com " + .' > "$known_hosts"
+# Grava num temporário e só troca se o download der certo: um known_hosts
+# vazio pararia o deploy automático.
+known_hosts_novo="$(mktemp "$key_dir/github_known_hosts.XXXXXX")"
+if curl -fsSL https://api.github.com/meta | jq -r '.ssh_keys[] | "github.com " + .' > "$known_hosts_novo" && [[ -s "$known_hosts_novo" ]]; then
+  chmod 644 "$known_hosts_novo"
+  mv -f "$known_hosts_novo" "$known_hosts"
+else
+  rm -f "$known_hosts_novo"
+  [[ -s "$known_hosts" ]] || { echo "ERRO: não foi possível obter as chaves SSH do GitHub." >&2; exit 2; }
+fi
 export GIT_SSH_COMMAND="ssh -i $key_file -o IdentitiesOnly=yes -o UserKnownHostsFile=$known_hosts -o StrictHostKeyChecking=yes"
 if ! git ls-remote --quiet "$repo_ssh" HEAD >/dev/null 2>&1; then
   echo

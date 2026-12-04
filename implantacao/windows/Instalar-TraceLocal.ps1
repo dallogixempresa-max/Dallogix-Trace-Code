@@ -197,6 +197,27 @@ function Show-NodeRedPasswordDialog([string]$Username) {
     }
 }
 
+function Select-ComposeServiceImage([object[]]$ConfigJsonLines, [string]$ServiceName) {
+    # Recebe a saída de "docker compose config --format json" e devolve a imagem
+    # do serviço pelo nome, sem depender da ordem dos serviços.
+    $json = (@($ConfigJsonLines) | ForEach-Object { [string]$_ }) -join "`n"
+    try {
+        $config = $json | ConvertFrom-Json
+    } catch {
+        throw "Não foi possível ler a configuração do Docker Compose para identificar a imagem do serviço $ServiceName. Nenhum serviço industrial foi iniciado."
+    }
+    $service = $null
+    if ($null -ne $config -and $null -ne $config.services) {
+        $property = $config.services.PSObject.Properties[$ServiceName]
+        if ($null -ne $property) { $service = $property.Value }
+    }
+    $image = if ($null -ne $service) { ([string]$service.image).Trim() } else { '' }
+    if (-not $image -or $image -notmatch '^[a-z0-9][a-z0-9._/:@-]*$') {
+        throw "Não foi possível identificar a imagem do serviço $ServiceName para gerar o hash. Nenhum serviço industrial foi iniciado."
+    }
+    return $image
+}
+
 function Ensure-NodeRedAdminAuth([string]$EnvPath, [hashtable]$Values) {
     $username = [string]$Values['NODE_RED_ADMIN_USER']
     if ($username -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$') {
@@ -225,14 +246,30 @@ function Ensure-NodeRedAdminAuth([string]$EnvPath, [hashtable]$Values) {
         Write-Host "Preparando o gerador bcrypt local; a senha não será gravada nem exibida."
         Invoke-TraceCompose -Arguments @("--profile", "industrial", "build", "node-red")
         Assert-Success "Preparação do Node-RED para gerar o hash" $LASTEXITCODE
+        # Gera o hash com "docker run --rm" direto na imagem construída. O
+        # "docker compose run" criava os volumes nomeados do projeto (inclusive o
+        # do MySQL) e, num PC novo, a proteção do volume (TraceDatabaseVolume)
+        # recusava em seguida esse volume vazio e sem marcador.
+        # A imagem é lida pelo nome do serviço no JSON do compose: "config
+        # --images node-red" também lista as dependências (node-red-init, nginx,
+        # php, mysql...) em ordem variável, então a última linha não é confiável.
+        $configOutput = Invoke-TraceCompose -Arguments @("--profile", "industrial", "config", "--format", "json")
+        Assert-Success "Identificação da imagem do Node-RED" $LASTEXITCODE
+        $nodeRedImage = Select-ComposeServiceImage $configOutput "node-red"
         $env:NODE_RED_ADMIN_PASSWORD = $plainPassword
         $hashArguments = @(
-            "--profile", "industrial", "run", "--rm", "--no-deps",
-            "-e", "NODE_RED_ADMIN_PASSWORD", "--entrypoint", "node", "node-red",
+            "run", "--rm", "--network", "none",
+            "-e", "NODE_RED_ADMIN_PASSWORD", "--entrypoint", "node", $nodeRedImage,
             "-e", "console.log(require('bcryptjs').hashSync(process.env.NODE_RED_ADMIN_PASSWORD, 12))"
         )
-        $hashOutput = Invoke-TraceCompose -Arguments $hashArguments 2>&1
-        $hashExitCode = $LASTEXITCODE
+        $previousErrorAction = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $hashOutput = & docker.exe @hashArguments 2>&1
+            $hashExitCode = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $previousErrorAction
+        }
         if ($hashExitCode -ne 0) {
             $diagnostic = ($hashOutput | Out-String).Trim()
             throw "Não foi possível gerar o hash bcrypt do Node-RED (código $hashExitCode). $diagnostic"

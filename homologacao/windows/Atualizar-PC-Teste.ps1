@@ -8,9 +8,10 @@
   e estar com o Git for Windows logado na conta do GitHub da empresa.
 
   O script:
-    1. baixa (ou atualiza) o repositório Dallogix-Trace-Homologacao em C:\DallogixTrace-homologacao;
-    2. desliga a atualização automática de produção neste PC, para a versão de teste não ser trocada;
-    3. confere se o .env aponta para o Central de teste e não para trace.dallogix.com;
+    1. antes de qualquer mudança, confere que o .env tem TRACE_AMBIENTE=homologacao
+       e não aponta para trace.dallogix.com (senão para sem alterar nada);
+    2. baixa (ou atualiza) o repositório Dallogix-Trace-Homologacao em C:\DallogixTrace-homologacao;
+    3. desliga a atualização automática de produção neste PC, para a versão de teste não ser trocada;
     4. copia o código para C:\DallogixTrace preservando .env, config e armazenamento;
     5. reconstrói os contêineres, aplica migrations e confere a saúde.
 
@@ -43,7 +44,23 @@ function Get-EnvValue([string]$Name) {
     return ''
 }
 
-Write-Host '== 1/5 Código de homologação =='
+# Trava antes de qualquer mudança neste PC: só segue em PC marcado como
+# homologação e sem Central de produção no .env. Assim um PC de produção não
+# fica com a atualização automática desligada nem recebe a versão de teste.
+Write-Host '== 1/5 Conferindo que este é o PC de teste =='
+$ambiente = Get-EnvValue 'TRACE_AMBIENTE'
+if ($ambiente -ne 'homologacao') {
+    throw "Este PC não está marcado com TRACE_AMBIENTE=homologacao em $envFile. Nada foi alterado. Use este script só no PC de teste."
+}
+$central = Get-EnvValue 'TRACE_CENTRAL_URL'
+foreach ($key in @('TRACE_CENTRAL_URL', 'SYNC_REMOTE_URL', 'SYNC_REMOTE_BATCH_URL')) {
+    if ((Get-EnvValue $key) -match '://trace\.dallogix\.com') {
+        throw "$key aponta para a PRODUÇÃO. Nada foi alterado. Troque para o endereço do Central de teste antes de continuar."
+    }
+}
+Write-Host "Central de teste: $central"
+
+Write-Host '== 2/5 Código de homologação =='
 $git = (Get-Command git.exe -ErrorAction SilentlyContinue)
 if (-not $git) { throw 'Git for Windows não encontrado.' }
 if (-not (Test-Path -LiteralPath (Join-Path $SourceRoot '.git'))) {
@@ -56,22 +73,13 @@ if ($LASTEXITCODE -ne 0) { throw 'Falha ao buscar a versão de teste.' }
 $commit = (& git.exe -C $SourceRoot rev-parse HEAD).Trim()
 Write-Host "Versão de teste: $commit"
 
-Write-Host '== 2/5 Desligando a atualização automática de produção neste PC =='
+Write-Host '== 3/5 Desligando a atualização automática de produção neste PC =='
 foreach ($task in @('Dallogix Trace Atualizacao Estavel', 'Dallogix Trace Atualizacao')) {
     if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) {
         Disable-ScheduledTask -TaskName $task | Out-Null
         Write-Host "Tarefa desativada: $task"
     }
 }
-
-Write-Host '== 3/5 Conferindo o Central configurado =='
-$central = Get-EnvValue 'TRACE_CENTRAL_URL'
-foreach ($key in @('TRACE_CENTRAL_URL', 'SYNC_REMOTE_URL', 'SYNC_REMOTE_BATCH_URL')) {
-    if ((Get-EnvValue $key) -match '://trace\.dallogix\.com') {
-        throw "$key aponta para a PRODUÇÃO. Troque para o endereço do Central de teste antes de continuar."
-    }
-}
-Write-Host "Central de teste: $central"
 
 Write-Host '== 4/5 Copiando o código (preservando .env, config e armazenamento) =='
 & robocopy.exe $SourceRoot $InstallRoot /E /NFL /NDL /NJH /NJS /NP `
