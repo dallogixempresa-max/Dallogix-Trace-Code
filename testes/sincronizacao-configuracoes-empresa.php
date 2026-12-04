@@ -21,19 +21,20 @@ function verificar(bool $condition, string $message): void
 function banco(): PDO
 {
     $pdo = new PDO("sqlite::memory:", null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-    $pdo->exec("CREATE TABLE configuracoes_empresa (company_id INTEGER PRIMARY KEY, gateway_public_ip TEXT, sync_remote_url TEXT, pdf_field_mapping TEXT, pdf_search_field TEXT NOT NULL DEFAULT 'barcode', updated_by INTEGER, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+    $pdo->exec("CREATE TABLE configuracoes_empresa (company_id INTEGER PRIMARY KEY, gateway_public_ip TEXT, sync_remote_url TEXT, pdf_field_mapping TEXT, pdf_search_field TEXT NOT NULL DEFAULT 'barcode', updated_by INTEGER, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, sync_revisao INTEGER NOT NULL DEFAULT 0)");
     $pdo->exec("CREATE TABLE fila_sincronizacao (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER NOT NULL, aggregate_type TEXT NOT NULL, aggregate_id INTEGER NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '{}')");
     return $pdo;
 }
 
 // 1) Central monta o instantâneo com as configurações da empresa.
 $central = banco();
-$central->exec("INSERT INTO configuracoes_empresa (company_id, gateway_public_ip, sync_remote_url, pdf_field_mapping, pdf_search_field, updated_at) VALUES (7, 'gw.example.com', NULL, '{\"sku\":\"Código\",\"quantity\":\"Qtd\"}', 'sku', '2026-12-01 10:00:00')");
+$central->exec("INSERT INTO configuracoes_empresa (company_id, gateway_public_ip, sync_remote_url, pdf_field_mapping, pdf_search_field, updated_at, sync_revisao) VALUES (7, 'gw.example.com', NULL, '{\"sku\":\"Código\",\"quantity\":\"Qtd\"}', 'sku', '2026-12-01 10:00:00', 4)");
 $snapshot = (new Repositorio($central))->paraInstantaneo(7);
 verificar(is_array($snapshot), "O instantâneo deve levar as configurações da empresa.");
 verificar($snapshot["pdf_search_field"] === "sku", "Campo de busca não foi enviado.");
 verificar((array) $snapshot["pdf_field_mapping"] === ["quantity" => "Qtd", "sku" => "Código"], "Mapeamento do PDF não foi enviado.");
 verificar(!array_key_exists("sync_remote_url", $snapshot), "sync_remote_url é por instalação e não pode ir no instantâneo.");
+verificar($snapshot["revisao"] === 4, "O instantâneo deve levar a revisão do Central.");
 verificar((new Repositorio($central))->paraInstantaneo(99) === null, "Empresa sem configuração não envia bloco.");
 $snapshot = json_decode(json_encode($snapshot), true);
 
@@ -47,6 +48,7 @@ $row = $pc->query("SELECT * FROM configuracoes_empresa WHERE company_id = 7")->f
 verificar($row["pdf_search_field"] === "sku" && json_decode($row["pdf_field_mapping"], true) === ["quantity" => "Qtd", "sku" => "Código"], "Configuração do Central não chegou ao PC.");
 verificar($row["sync_remote_url"] === "https://central.example.com", "A URL do Central no PC não pode ser alterada.");
 verificar($row["gateway_public_ip"] === "gw.example.com", "Gateway da empresa não chegou ao PC.");
+verificar($repoPc->revisaoLocal(7) === 4, "O PC deve guardar a revisão do Central aplicada.");
 verificar($repoPc->aplicarDoCentral(7, $snapshot, $fila) === 0, "Reaplicar a mesma configuração não deve gravar.");
 // PC sem linha local: cria.
 verificar($repoPc->aplicarDoCentral(8, $snapshot, $fila) === 1, "PC sem configuração local deve recebê-la.");
@@ -79,15 +81,33 @@ verificar($repoCentral->aplicarDoPc(7, [
     "pdf_search_field" => "barcode", "pdf_field_mapping" => [], "changed_at_epoch_ms" => $antes,
 ]) === 0, "Alteração do PC mais antiga que a do Central não pode sobrescrevê-la.");
 
+// 4b) Revisão em vez de relógio: PC com relógio adiantado não sobrescreve
+// mudança posterior do admin; PC atrasado baseado na revisão atual é aplicado.
+$central->exec("UPDATE configuracoes_empresa SET pdf_search_field = 'sku', sync_revisao = 7, updated_at = '2026-12-01 10:00:00' WHERE company_id = 7");
+$futuro = (int) (strtotime("2030-01-01 00:00:00 UTC") * 1000);
+verificar($repoCentral->aplicarDoPc(7, [
+    "pdf_search_field" => "barcode", "pdf_field_mapping" => [], "changed_at_epoch_ms" => $futuro, "base_revisao" => 6,
+]) === 0, "PC com relógio adiantado e revisão velha não pode sobrescrever o admin.");
+verificar(str_contains((string) $repoCentral->consumirDescarte(), "descartada"), "O descarte da alteração do PC deve ser informado.");
+verificar($repoCentral->consumirDescarte() === null, "O aviso de descarte é consumido uma vez.");
+verificar($repoCentral->aplicarDoPc(7, [
+    "pdf_search_field" => "barcode", "pdf_field_mapping" => [], "changed_at_epoch_ms" => $antes, "base_revisao" => 7,
+]) === 1, "PC com relógio atrasado, mas na revisão atual, deve ser aplicado.");
+verificar((int) $central->query("SELECT sync_revisao FROM configuracoes_empresa WHERE company_id = 7")->fetchColumn() === 8,
+    "Alteração do PC aplicada conta uma revisão no Central.");
+
 // 5) Integração nos pontos de sincronização.
 $root = __DIR__ . "/..";
 $eventos = file_get_contents("{$root}/servidor/api/sincronizacao/sincronizacao_eventos.php");
-verificar(preg_match('/\$action === "CONFIGURACAO_ATUALIZADA"\) \{\s*\(new RepositorioConfiguracoesEmpresaSincronizadas\(\$pdo\)\)->aplicarDoPc/', $eventos) === 1, "O Central deve tratar CONFIGURACAO_ATUALIZADA.");
+verificar(preg_match('/\$action === "CONFIGURACAO_ATUALIZADA"\) \{\s*\$companySettingsRepository = new RepositorioConfiguracoesEmpresaSincronizadas\(\$pdo\);\s*\$companySettingsRepository->aplicarDoPc/', $eventos) === 1
+    && str_contains($eventos, '"sincronizacao.eventos.configuracoes_empresa"'), "O Central deve tratar CONFIGURACAO_ATUALIZADA e registrar o descarte.");
+verificar(str_contains((string) file_get_contents("{$root}/banco-de-dados/migrations/101_revisao_configuracoes_empresa.sql"), "ADD COLUMN sync_revisao"), "Migração da revisão das configurações.");
 $instalacao = file_get_contents("{$root}/servidor/api/sincronizacao/sincronizacao_instalacao.php");
 verificar(str_contains($instalacao, '"configuracoes_empresa" => (new App\Persistencia\RepositorioConfiguracoesEmpresaSincronizadas($pdo))'), "O instantâneo deve levar configuracoes_empresa.");
 $remota = file_get_contents("{$root}/servidor/src/Aplicacao/ServicoSincronizacaoRemota.php");
 verificar(str_contains($remota, '$snapshot["configuracoes_empresa"] ?? null'), "O PC deve aplicar configuracoes_empresa do instantâneo.");
 $config = file_get_contents("{$root}/servidor/api/sistema/configuracoes.php");
-verificar(str_contains($config, '"pdf_field_mapping" => (object) $mappingNormalizado') && str_contains($config, '"changed_at_epoch_ms"'), "O evento do PC deve levar os valores da configuração.");
+verificar(str_contains($config, '"pdf_field_mapping" => (object) $mappingNormalizado') && str_contains($config, '"changed_at_epoch_ms"')
+    && str_contains($config, '"base_revisao" => $baseRevision'), "O evento do PC deve levar os valores da configuração.");
 
 echo "ok\n";

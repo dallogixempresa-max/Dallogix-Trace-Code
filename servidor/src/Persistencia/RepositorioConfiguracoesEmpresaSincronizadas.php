@@ -12,13 +12,33 @@ use PDO;
  * instantâneo a todos os PCs; uma alteração feita num PC sobe ao Central pelo
  * evento CONFIGURACAO_ATUALIZADA. sync_remote_url é por instalação e nunca
  * sincroniza.
+ *
+ * Conflitos são decididos pela revisão do Central (sync_revisao), não pelo
+ * relógio do PC: o PC guarda a última revisão aplicada e a envia como
+ * base_revisao; mudança do PC baseada em revisão anterior é descartada.
  */
 final class RepositorioConfiguracoesEmpresaSincronizadas
 {
     public const TIPO_AGREGADO = "configuracoes_empresa";
 
+    /** Motivo do último descarte de alteração vinda do PC (para logs_erros). */
+    private ?string $descarte = null;
+
     public function __construct(private readonly PDO $connection)
     {
+    }
+
+    public function consumirDescarte(): ?string
+    {
+        $descarte = $this->descarte;
+        $this->descarte = null;
+        return $descarte;
+    }
+
+    /** PC: revisão do Central em que a configuração local se baseia. */
+    public function revisaoLocal(int $companyId): int
+    {
+        return (int) ($this->linha($companyId)["sync_revisao"] ?? 0);
     }
 
     /**
@@ -88,6 +108,7 @@ final class RepositorioConfiguracoesEmpresaSincronizadas
         // Objeto JSON mesmo vazio, para o PC não confundir com lista.
         $normalized["pdf_field_mapping"] = (object) $normalized["pdf_field_mapping"];
         $normalized["updated_at"] = $row["updated_at"] ?? null;
+        $normalized["revisao"] = (int) ($row["sync_revisao"] ?? 0);
         return $normalized;
     }
 
@@ -105,7 +126,15 @@ final class RepositorioConfiguracoesEmpresaSincronizadas
             || $fila->possuiEventoPendente($companyId, self::TIPO_AGREGADO, $companyId)) {
             return 0;
         }
-        return $this->gravar($companyId, $normalized);
+        $changed = $this->gravar($companyId, $normalized);
+        $revision = filter_var($config["revisao"] ?? null, FILTER_VALIDATE_INT, ["options" => ["min_range" => 0]]);
+        if ($revision !== false && $revision !== null) {
+            $this->connection->prepare(
+                "UPDATE configuracoes_empresa SET sync_revisao = :revisao
+                 WHERE company_id = :company_id AND sync_revisao <> :revisao_atual",
+            )->execute(["revisao" => (int) $revision, "revisao_atual" => (int) $revision, "company_id" => $companyId]);
+        }
+        return $changed;
     }
 
     /**
@@ -115,6 +144,7 @@ final class RepositorioConfiguracoesEmpresaSincronizadas
      */
     public function aplicarDoPc(int $companyId, array $data): int
     {
+        $this->descarte = null;
         $changedAt = filter_var($data["changed_at_epoch_ms"] ?? null, FILTER_VALIDATE_INT);
         if (!array_key_exists("pdf_field_mapping", $data) || $changedAt === false || $changedAt === null) {
             return 0;
@@ -124,11 +154,34 @@ final class RepositorioConfiguracoesEmpresaSincronizadas
             return 0;
         }
         $row = $this->linha($companyId);
-        if ($row !== null && is_numeric($row["updated_at_epoch"] ?? null)
+        $centralRevision = (int) ($row["sync_revisao"] ?? 0);
+        $baseRevision = filter_var($data["base_revisao"] ?? null, FILTER_VALIDATE_INT, ["options" => ["min_range" => 0]]);
+        if ($baseRevision !== false && $baseRevision !== null) {
+            if ($row !== null && $centralRevision > (int) $baseRevision) {
+                $this->descarte = "Alteração das configurações da empresa feita no PC (revisão {$baseRevision}) "
+                    . "descartada: o Central já tinha a revisão {$centralRevision}.";
+                return 0;
+            }
+        } elseif ($row !== null && is_numeric($row["updated_at_epoch"] ?? null)
             && (int) $row["updated_at_epoch"] * 1000 > (int) $changedAt) {
+            // PC sem revisão (versão anterior): só resta comparar horários.
+            $this->descarte = "Alteração das configurações da empresa feita em PC sem revisão descartada: "
+                . "o Central tem alteração mais recente.";
             return 0;
         }
-        return $this->gravar($companyId, $normalized, $row);
+        $changed = $this->gravar($companyId, $normalized, $row);
+        if ($changed === 1) {
+            $this->incrementarRevisao($companyId);
+        }
+        return $changed;
+    }
+
+    /** Central: conta uma mudança das configurações da empresa. */
+    public function incrementarRevisao(int $companyId): void
+    {
+        $this->connection->prepare(
+            "UPDATE configuracoes_empresa SET sync_revisao = sync_revisao + 1 WHERE company_id = :company_id",
+        )->execute(["company_id" => $companyId]);
     }
 
     private function gravar(int $companyId, array $normalized, ?array $row = null): int
@@ -171,7 +224,7 @@ final class RepositorioConfiguracoesEmpresaSincronizadas
             ? "CAST(strftime('%s', updated_at) AS INTEGER)"
             : "UNIX_TIMESTAMP(updated_at)";
         $statement = $this->connection->prepare(
-            "SELECT gateway_public_ip, pdf_field_mapping, pdf_search_field, updated_at,
+            "SELECT gateway_public_ip, pdf_field_mapping, pdf_search_field, updated_at, sync_revisao,
                     {$epoch} AS updated_at_epoch
              FROM configuracoes_empresa WHERE company_id = :company_id LIMIT 1",
         );

@@ -110,8 +110,18 @@ if (strlen($mappingJson) > 4096) {
 
 $pdo->beginTransaction();
 try {
+    // Revisão das configurações da empresa: no Central cada gravação do
+    // administrador conta uma revisão; no PC a coluna guarda a última revisão
+    // do Central aplicada e vai no evento como base_revisao.
+    $installationLocal = trace_e_instalacao_local();
+    $baseRevisionStatement = $pdo->prepare(
+        "SELECT sync_revisao FROM configuracoes_empresa WHERE company_id = :company_id LIMIT 1",
+    );
+    $baseRevisionStatement->execute(["company_id" => $usuarioAtor["company_id"]]);
+    $baseRevision = (int) ($baseRevisionStatement->fetchColumn() ?: 0);
+    $revisionUpdate = $installationLocal ? "" : ", sync_revisao = sync_revisao + 1";
     $upsert = $pdo->prepare(
-        "INSERT INTO configuracoes_empresa (company_id, gateway_public_ip, sync_remote_url, pdf_field_mapping, pdf_search_field, updated_by) VALUES (:company_id, :gateway_public_ip, :sync_remote_url, :pdf_field_mapping, :pdf_search_field, :updated_by) ON DUPLICATE KEY UPDATE gateway_public_ip = VALUES(gateway_public_ip), sync_remote_url = VALUES(sync_remote_url), pdf_field_mapping = VALUES(pdf_field_mapping), pdf_search_field = VALUES(pdf_search_field), updated_by = VALUES(updated_by)",
+        "INSERT INTO configuracoes_empresa (company_id, gateway_public_ip, sync_remote_url, pdf_field_mapping, pdf_search_field, updated_by, sync_revisao) VALUES (:company_id, :gateway_public_ip, :sync_remote_url, :pdf_field_mapping, :pdf_search_field, :updated_by, :initial_revision) ON DUPLICATE KEY UPDATE gateway_public_ip = VALUES(gateway_public_ip), sync_remote_url = VALUES(sync_remote_url), pdf_field_mapping = VALUES(pdf_field_mapping), pdf_search_field = VALUES(pdf_search_field), updated_by = VALUES(updated_by){$revisionUpdate}",
     );
     $upsert->execute([
         "company_id" => $usuarioAtor["company_id"],
@@ -120,6 +130,7 @@ try {
         "pdf_field_mapping" => $mappingJson,
         "pdf_search_field" => $pdfSearchField,
         "updated_by" => $usuarioAtor["id"],
+        "initial_revision" => $installationLocal ? 0 : 1,
     ]);
     record_operational_event(
         $pdo,
@@ -136,6 +147,9 @@ try {
             // PC (configuração da empresa vale em todas as Dalas).
             "pdf_field_mapping" => (object) $mappingNormalizado,
             "changed_at_epoch_ms" => (int) floor(microtime(true) * 1000),
+            // Revisão do Central de que a alteração partiu (decide conflitos
+            // sem depender do relógio do PC).
+            "base_revisao" => $baseRevision,
         ],
     );
     $pdo->commit();

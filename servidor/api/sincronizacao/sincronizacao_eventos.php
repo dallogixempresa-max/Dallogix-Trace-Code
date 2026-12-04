@@ -1458,7 +1458,16 @@ try {
         // Evento antigo (sem os valores) ou inválido fica só na auditoria;
         // nunca rejeita o lote.
         if ($action === "CONFIGURACAO_ATUALIZADA") {
-            (new RepositorioConfiguracoesEmpresaSincronizadas($pdo))->aplicarDoPc($companyId, $data);
+            $companySettingsRepository = new RepositorioConfiguracoesEmpresaSincronizadas($pdo);
+            $companySettingsRepository->aplicarDoPc($companyId, $data);
+            $companySettingsDiscard = $companySettingsRepository->consumirDescarte();
+            if ($companySettingsDiscard !== null) {
+                registrar_log_erro(
+                    new RuntimeException($companySettingsDiscard),
+                    "sincronizacao.eventos.configuracoes_empresa",
+                    ["company_id" => $companyId, "contexto" => ["installation_id" => $installationId, "event_uuid" => $eventUuid]],
+                );
+            }
             $entityId = $companyId;
         }
         // --- fim relatorios-config ---
