@@ -23,6 +23,7 @@ require_once __DIR__ . "/../Persistencia/RepositorioEquipamentosRemotos.php";
 require_once __DIR__ . "/../Persistencia/RepositorioComandosRemotos.php";
 require_once __DIR__ . "/../Persistencia/RepositorioCarregamentosRemotos.php";
 require_once __DIR__ . "/../Persistencia/RepositorioConfiguracaoAcoesDala.php";
+require_once __DIR__ . "/../Persistencia/RepositorioUsuariosSincronizacao.php";
 
 final class ServicoSincronizacaoRemota
 {
@@ -374,6 +375,16 @@ final class ServicoSincronizacaoRemota
                     $updated++;
                 }
             }
+
+            // --- Usuários (Central -> PC) ----------------------------------
+            // Central antigo não envia a chave: nada muda nos logins locais.
+            if (is_array($snapshot["usuarios"] ?? null)) {
+                $userSync = new \App\Persistencia\RepositorioUsuariosSincronizacao($this->connection);
+                $updated += $userSync->aplicarInstantaneo($companyId, $snapshot["usuarios"]);
+                // Logins criados no PC antes desta versão vão ao Central uma vez.
+                $userSync->reenviarCriadosSomenteNoPc($companyId);
+            }
+            // --- fim Usuários ----------------------------------------------
 
             // Romaneios ignorados vão para a tela de logs de erros (no máximo
             // uma vez por hora por mensagem) sem marcar a sincronização como

@@ -7,6 +7,7 @@ define("TRACE_SKIP_SESSION", true);
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
 require_once __DIR__ . "/../../src/Aplicacao/DetalhesHeartbeatInstalacao.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioConfiguracaoAcoesDala.php";
+require_once __DIR__ . "/../../src/Persistencia/RepositorioUsuariosSincronizacao.php";
 
 if (trace_e_instalacao_local()) {
     responder_json(["error" => "Endpoint disponível somente no servidor central."], 403);
@@ -484,6 +485,9 @@ responder_json([
         "carregamentos_ativos" => $carregamentos,
         "comandos" => $commandStatement->fetchAll(),
         "acoes_dala" => $dalaActions,
+        // Usuários: logins da empresa (criação, desativação, perfil, senha e
+        // auth_version) chegam a todas as Dalas sem esperar novo login.
+        "usuarios" => (new App\Persistencia\RepositorioUsuariosSincronizacao($pdo))->listarParaInstantaneo($companyId),
         "sync_cursor" => $syncCursorValue,
         "sent_at" => date("c"),
     ],

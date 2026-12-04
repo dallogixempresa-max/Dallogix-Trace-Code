@@ -20,7 +20,7 @@ if (
 
 $pdo = db();
 $statement = $pdo->prepare(
-    "SELECT password_hash, auth_version FROM usuarios WHERE id = :id AND active = 1 LIMIT 1",
+    "SELECT password_hash, auth_version, remote_auth_version FROM usuarios WHERE id = :id AND active = 1 LIMIT 1",
 );
 $statement->execute(["id" => $usuario["id"]]);
 $stored = $statement->fetch();
@@ -32,7 +32,7 @@ $pdo->beginTransaction();
 try {
     $update = $pdo->prepare(
         "UPDATE usuarios SET password_hash = :password_hash, must_change_password = 0,
-            auth_version = auth_version + 1
+            auth_version = auth_version + 1, remote_auth_version = remote_auth_version + 1
          WHERE id = :id AND active = 1",
     );
     $update->execute([
@@ -50,7 +50,14 @@ try {
         "SENHA_ATUALIZADA",
         "user",
         (int) $usuario["id"],
-        ["forced_change" => (bool) $usuario["must_change_password"]],
+        [
+            "forced_change" => (bool) $usuario["must_change_password"],
+            // Versão do Central de que a troca partiu (PC); o Central recusa se
+            // ela estiver velha e incrementa a versão ao aplicar.
+            "base_auth_version" => $stored["remote_auth_version"] === null
+                ? null
+                : (int) $stored["remote_auth_version"],
+        ],
     );
     $pdo->commit();
 } catch (Throwable $exception) {

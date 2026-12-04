@@ -126,6 +126,19 @@ final class RepositorioMapeamentosSincronizacao
                         );
                     }
                 }
+
+                // Usuários: login criado/alterado no PC recebe o id central e a
+                // auth_version do Central (o login passa a consultar o Central).
+                if ((int) ($local["user_id"] ?? 0) > 0 && (int) ($remote["user_id"] ?? 0) > 0) {
+                    require_once __DIR__ . "/RepositorioUsuariosSincronizacao.php";
+                    $remoteAuthVersion = filter_var($remote["auth_version"] ?? null, FILTER_VALIDATE_INT);
+                    (new RepositorioUsuariosSincronizacao($this->connection))->aplicarMapeamento(
+                        $companyId,
+                        (int) $local["user_id"],
+                        (int) $remote["user_id"],
+                        $remoteAuthVersion === false || $remoteAuthVersion === null ? null : (int) $remoteAuthVersion,
+                    );
+                }
             }
             $this->connection->commit();
         } catch (\Throwable $exception) {
