@@ -4,6 +4,7 @@ import { agora } from "../../js/funcoes/relogio.js?v=202612030101";
 import { rotuloComando, rotuloEstado, rotuloStatusComando, rotuloStatusRomaneio } from "../../js/funcoes/rotulos.js?v=202612030101";
 import {
   pageHeader,
+  manifestDestination,
   manifestsTable,
   statuses,
 } from "../../js/funcoes/view.js?v=202612030101";
@@ -61,6 +62,7 @@ export function manifestView(store) {
 <article class="manifest-detail-card"><small>Status</small><strong><span class="badge ${statusTone}">${esc(rotuloStatusRomaneio(status))}</span></strong></article>
 <article class="manifest-detail-card"><small>Motorista</small><strong>${esc(manifest.driver_name || "—")}</strong></article>
 <article class="manifest-detail-card"><small>Placa</small><strong>${esc(manifest.plate || "—")}</strong></article>
+${"destination_installation_id" in manifest ? `<article class="manifest-detail-card"><small>Dala/PC de destino</small><strong>${manifestDestination(manifest)}</strong></article>` : ""}
 <article class="manifest-detail-card manifest-detail-quantity-card"><small>Carregamento</small>${quantitySummary}</article>
 </div>
 <section class="panel manifest-items-panel"><h3>Itens do Romaneio</h3><div class="table-wrap"><table class="mobile-card-table manifest-items-table"><thead><tr><th>Produto</th><th>Código de Barras</th><th>Qtd. Prevista</th></tr></thead><tbody>

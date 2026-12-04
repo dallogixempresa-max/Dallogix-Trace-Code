@@ -18,7 +18,7 @@ final class RepositorioRomaneiosEventos
 
     /**
      * @param array<string,mixed> $data
-     * @return array{id:int,remote_id:int}
+     * @return array{id:int,remote_id:int,locked:bool}
      */
     public function salvarRomaneio(int $companyId, int $sourceManifestId, array $data): array
     {
@@ -44,6 +44,11 @@ final class RepositorioRomaneiosEventos
         }
 
         $manifestId = $this->localizarRomaneio($companyId, $sourceId, $knownRemoteId);
+        if ($manifestId > 0 && $this->atribuidoAOutraInstalacao($companyId, $manifestId)) {
+            // [romaneios] O admin reatribuiu o romaneio a outro PC: a cópia que
+            // ficou neste PC não sobrescreve os dados do central.
+            return ["id" => $manifestId, "remote_id" => $sourceId, "locked" => true];
+        }
         if ($manifestId > 0) {
             $statusAtual = $this->obterStatusRomaneio($companyId, $manifestId);
             // Eventos atrasados da instalação não reabrem romaneios encerrados no Central.
@@ -83,7 +88,27 @@ final class RepositorioRomaneiosEventos
             $manifestId = (int) $this->connection->lastInsertId();
         }
 
-        return ["id" => $manifestId, "remote_id" => $sourceId];
+        return ["id" => $manifestId, "remote_id" => $sourceId, "locked" => false];
+    }
+
+    /** [romaneios] Destino explícito em outro PC ativo da empresa. */
+    private function atribuidoAOutraInstalacao(int $companyId, int $manifestId): bool
+    {
+        $statement = $this->connection->prepare(
+            "SELECT 1 FROM romaneios r
+             JOIN instalacoes_industriais i ON i.id = r.assigned_installation_id AND i.company_id = r.company_id
+             WHERE r.id = :id AND r.company_id = :company_id
+               AND r.assigned_installation_id <> :installation_id
+               AND i.archived_at IS NULL
+             LIMIT 1",
+        );
+        $statement->execute([
+            "id" => $manifestId,
+            "company_id" => $companyId,
+            "installation_id" => $this->installationId,
+        ]);
+
+        return (bool) $statement->fetchColumn();
     }
 
     /**
@@ -124,6 +149,35 @@ final class RepositorioRomaneiosEventos
         }
 
         return ["id" => $truckId, "remote_id" => $sourceId];
+    }
+
+    /**
+     * [romaneios] Localiza o caminhão do romaneio sem gravar nada. Usado quando o
+     * romaneio foi reatribuído a outro PC: a cópia antiga não altera o central.
+     * Se a placa mudou no central, usa o primeiro caminhão do romaneio.
+     *
+     * @param array<string,mixed> $data
+     * @return array{id:int,remote_id:?int}|null null quando o romaneio não tem caminhão
+     */
+    public function localizarCaminhaoExistente(int $manifestId, array $data): ?array
+    {
+        $knownRemoteId = filter_var($data["remote_truck_id"] ?? null, FILTER_VALIDATE_INT);
+        $knownRemoteId = $knownRemoteId !== false && $knownRemoteId !== null && $knownRemoteId > 0
+            ? (int) $knownRemoteId : null;
+        $sourceId = filter_var($data["source_truck_id"] ?? null, FILTER_VALIDATE_INT);
+        $sourceId = $sourceId !== false && $sourceId !== null && $sourceId > 0 ? (int) $sourceId : null;
+        $plate = strtoupper(trim((string) ($data["plate"] ?? "")));
+
+        $truckId = $this->localizarCaminhao($manifestId, $knownRemoteId, $sourceId, $plate);
+        if ($truckId < 1) {
+            $first = $this->connection->prepare(
+                "SELECT id FROM romaneio_caminhoes WHERE romaneio_id = :romaneio_id ORDER BY id LIMIT 1",
+            );
+            $first->execute(["romaneio_id" => $manifestId]);
+            $truckId = (int) ($first->fetchColumn() ?: 0);
+        }
+
+        return $truckId > 0 ? ["id" => $truckId, "remote_id" => $sourceId] : null;
     }
 
     /**
@@ -220,7 +274,7 @@ final class RepositorioRomaneiosEventos
         return (int) ($findBySource->fetchColumn() ?: 0);
     }
 
-    private function obterStatusRomaneio(int $companyId, int $manifestId): string
+    public function obterStatusRomaneio(int $companyId, int $manifestId): string
     {
         $statement = $this->connection->prepare(
             "SELECT status FROM romaneios WHERE id = :id AND company_id = :company_id LIMIT 1",

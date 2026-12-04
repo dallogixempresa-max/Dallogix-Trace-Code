@@ -264,6 +264,9 @@ $availableManifestsStatement = $pdo->prepare(
      WHERE r.company_id = :company_id
        AND (
          r.assigned_installation_id = :installation_id
+         -- [romaneios] Criado neste PC e sem destino trocado no central: a edição
+         -- feita pelo admin no central volta para o PC de origem.
+         OR (r.assigned_installation_id IS NULL AND r.remote_installation_id = :origin_installation_id)
          OR (
            r.assigned_installation_id IS NULL
            AND r.remote_installation_id IS NULL
@@ -286,8 +289,52 @@ $availableManifestsStatement = $pdo->prepare(
 $availableManifestsStatement->execute([
     "company_id" => $companyId,
     "installation_id" => $installationId,
+    "origin_installation_id" => $installationId,
     "other_installation_id" => $installationId,
 ]);
+// [romaneios] Romaneios ainda não carregados que o admin destinou a outro PC
+// (reatribuição ou preparação em Dala de outro PC). Sem este aviso a cópia que
+// ficou aqui continuava AGUARDANDO e o mesmo caminhão podia ser carregado em
+// duas Dalas. Romaneios sem destino (NULL) não entram: com um único PC eles são
+// deste PC e com vários continuam como estavam. PC antigo ignora a lista.
+// Romaneio já FINALIZADO no outro PC (na mesma janela de romaneios_finalizados)
+// também entra: o PC que estava offline durante a reatribuição não fica com a
+// cópia AGUARDANDO para sempre.
+$reassignedManifestsStatement = $pdo->prepare(
+    "SELECT r.id, r.number
+     FROM romaneios r
+     WHERE r.company_id = :company_id
+       AND (
+         r.status IN ('IMPORTADO', 'AGUARDANDO', 'EM_ANDAMENTO')
+         OR (r.status = 'FINALIZADO' AND r.updated_at >= DATE_SUB(NOW(), INTERVAL 7 DAY))
+       )
+       AND (
+         (r.assigned_installation_id IS NOT NULL AND r.assigned_installation_id <> :installation_id)
+         OR (r.assigned_installation_id IS NULL AND r.remote_installation_id IS NOT NULL
+             AND r.remote_installation_id <> :origin_installation_id
+             AND EXISTS (
+               SELECT 1 FROM instalacoes_industriais origin_installation
+               WHERE origin_installation.id = r.remote_installation_id
+                 AND origin_installation.company_id = r.company_id
+                 AND origin_installation.archived_at IS NULL
+             ))
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM carregamentos c
+         WHERE c.company_id = r.company_id AND c.romaneio_id = r.id AND c.equipment_id = :equipment_id
+       )
+     ORDER BY r.id",
+);
+$reassignedManifestsStatement->execute([
+    "company_id" => $companyId,
+    "installation_id" => $installationId,
+    "origin_installation_id" => $installationId,
+    "equipment_id" => $equipmentId,
+]);
+$reassignedManifests = array_map(
+    static fn (array $row): array => ["id" => (int) $row["id"], "number" => (string) $row["number"]],
+    $reassignedManifestsStatement->fetchAll(),
+);
 $manifestsById = [];
 $availableManifestTruckIds = [];
 foreach ($availableManifestsStatement->fetchAll() as $row) {
@@ -439,6 +486,7 @@ responder_json([
         "romaneios_disponiveis" => $availableManifests,
         "romaneios_cancelados" => $cancelledManifests,
         "romaneios_finalizados" => $finishedManifests,
+        "romaneios_reatribuidos" => $reassignedManifests,
         "carregamentos_ativos" => $carregamentos,
         "comandos" => $commandStatement->fetchAll(),
         "sync_cursor" => $syncCursorValue,
