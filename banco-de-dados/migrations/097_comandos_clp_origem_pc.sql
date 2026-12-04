@@ -5,6 +5,7 @@
 -- nunca é enviada de volta ao PC. Colunas NULL nas linhas existentes.
 SET NAMES utf8mb4;
 
+DROP PROCEDURE IF EXISTS trace_comandos_clp_origem_pc;
 DELIMITER //
 CREATE PROCEDURE trace_comandos_clp_origem_pc()
 BEGIN

@@ -6,6 +6,7 @@
 -- aceitam NULL: linhas já existentes e as gravadas no próprio PC não mudam.
 SET NAMES utf8mb4;
 
+DROP PROCEDURE IF EXISTS trace_ocorrencias_retornos_sincronizados;
 DELIMITER //
 CREATE PROCEDURE trace_ocorrencias_retornos_sincronizados()
 BEGIN

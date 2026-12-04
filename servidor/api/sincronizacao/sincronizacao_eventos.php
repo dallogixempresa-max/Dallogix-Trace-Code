@@ -303,6 +303,7 @@ try {
             "EVIDENCIA_SEM_LEITURA_SOLICITADA",
             "PRODUTO_INCORRETO_EVIDENCIA_SOLICITADA",
             "KEYENCE_IMAGEM_EVIDENCIA_RECEBIDA",
+            "IMAGEM_EVIDENCIA_EXPIRADA",
         ], true);
         $eventKey = strtolower($eventUuid);
         $replay = array_key_exists($eventKey, $knownEventActions);
