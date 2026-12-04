@@ -73,11 +73,29 @@ test("PC com acesso bloqueado (não arquivado) continua como destino na edição
   assert.equal(destinoSelecionado(form, { installation_id: "2" }), 2, "troca explícita vai no PATCH");
   assert.equal(destinoSelecionado(form, { installation_id: "" }), null, "tirar o PC fixo é explícito");
 
-  // Arquivado continua tratado como órfão: some do seletor e pode ser redirecionado.
+  // Arquivado continua tratado como órfão: não vira destino escolhível, mas o
+  // seletor marca "manter destino atual" e pode ser redirecionado.
   const orfao = selectFalso("3");
   preencherSelectInstalacoes(orfao.select, PCS);
-  assert.equal(orfao.select.options.length, 3);
-  assert.equal(orfao.select.value, "");
+  assert.deepEqual(orfao.select.options.map((o) => o.textContent), ["Sem PC fixo", "PC A — Dala A", "PC B — Dala B", "Manter destino atual (PC arquivado — PC arquivado)"]);
+  assert.equal(orfao.select.value, "3");
+});
+
+test("romaneio órfão: salvar sem mexer no seletor não apaga o destino arquivado", () => {
+  const { select, field } = selectFalso("3");
+  preencherSelectInstalacoes(select, PCS);
+  assert.equal(field.hidden, false, "órfão mostra o seletor para redirecionar");
+  const form = {
+    querySelector: (seletor) => (seletor === "[data-installation-field]" ? field : select),
+  };
+  // O que o FormData leria do seletor sem o usuário tocar nele.
+  assert.equal(destinoSelecionado(form, { installation_id: select.value }), undefined, "sem escolha explícita o PATCH não leva installation_id");
+  assert.equal(destinoSelecionado(form, { installation_id: "2" }), 2, "redirecionar para outro PC continua possível");
+  assert.equal(destinoSelecionado(form, { installation_id: "" }), null, "tirar o destino continua explícito");
+  // Recarregar a lista não perde a opção nem a duplica.
+  preencherSelectInstalacoes(select, PCS);
+  assert.equal(select.options.filter((o) => o.value === "3").length, 1);
+  assert.equal(select.value, "3");
 });
 
 test("lista marca o romaneio preso a PC arquivado", () => {

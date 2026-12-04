@@ -342,6 +342,20 @@ export function preencherSelectInstalacoes(select, installations) {
   // O seletor só aparece com 2 ou mais PCs: com um só, o central já destina a
   // ele. Exceção: destino atual num PC arquivado (romaneio órfão) precisa de troca.
   const destinoOrfao = atual !== "" && destinos.length > 0 && !opcoes.some((inst) => String(inst.id) === atual);
+  if (destinoOrfao) {
+    // Romaneio órfão (destino num PC arquivado): a opção marcada mantém o
+    // destino atual. Sem ela o seletor ficava vazio e salvar só a placa ou o
+    // motorista apagava o destino (installation_id = null) sem ninguém escolher.
+    const arquivado = (Array.isArray(installations) ? installations : [])
+      .find((inst) => inst && String(inst.id) === atual);
+    const option = (select.ownerDocument || document).createElement("option");
+    option.value = atual;
+    option.textContent = arquivado
+      ? `Manter destino atual (${rotuloInstalacao(arquivado)} — PC arquivado)`
+      : "Manter destino atual (PC arquivado)";
+    select.appendChild(option);
+    if (!valorAtual || valorAtual === atual) select.value = atual;
+  }
   const campo = select.closest?.("[data-installation-field]");
   if (campo) campo.hidden = opcoes.length < 2 && !destinoOrfao;
 }
