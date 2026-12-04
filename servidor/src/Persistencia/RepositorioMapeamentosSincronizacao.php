@@ -41,6 +41,8 @@ final class RepositorioMapeamentosSincronizacao
             $updateManifest = null;
             $updateTruck = null;
             $updateLoading = null;
+            $findProductLink = null;
+            $updateProduct = null;
 
             foreach ($mappings as $mapping) {
                 if (!is_array($mapping)) {
@@ -100,6 +102,30 @@ final class RepositorioMapeamentosSincronizacao
                     (int) ($remote["carregamento_id"] ?? 0),
                     $companyId,
                 );
+
+                // [produtos] Vincula o produto local ao do Central. Se outro
+                // produto local já tem esse id, o instantâneo resolve: não
+                // derruba o lote por violar a chave única.
+                $localProductId = (int) ($local["product_id"] ?? 0);
+                $remoteProductId = (int) ($remote["product_id"] ?? 0);
+                if ($localProductId > 0 && $remoteProductId > 0) {
+                    $findProductLink ??= $this->connection->prepare(
+                        "SELECT id FROM produtos
+                         WHERE company_id = :company_id AND remote_product_id = :remote_id LIMIT 1",
+                    );
+                    $findProductLink->execute(["company_id" => $companyId, "remote_id" => $remoteProductId]);
+                    $linkedId = $findProductLink->fetchColumn();
+                    if ($linkedId === false) {
+                        $updateProduct = $this->atualizarIdentificador(
+                            $updateProduct,
+                            "UPDATE produtos SET remote_product_id = :remote_id
+                             WHERE id = :id AND company_id = :company_id",
+                            $localProductId,
+                            $remoteProductId,
+                            $companyId,
+                        );
+                    }
+                }
             }
             $this->connection->commit();
         } catch (\Throwable $exception) {

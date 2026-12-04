@@ -6,6 +6,8 @@ namespace App\Persistencia;
 
 use PDO;
 
+require_once __DIR__ . "/RegrasCatalogoProdutos.php";
+
 /** Projeta dados locais atuais no contrato dos eventos enviados ao Central. */
 final class RepositorioPayloadSincronizacao
 {
@@ -207,7 +209,7 @@ final class RepositorioPayloadSincronizacao
     private function buscarProduto(int $companyId, int $productId): ?array
     {
         $statement = $this->connection->prepare(
-            "SELECT p.code, p.name, p.category, p.active,
+            "SELECT p.code, p.name, p.category, p.active, p.remote_product_id,
                     COALESCE((SELECT cp.barcode FROM codigos_produtos cp
                               WHERE cp.product_id = p.id AND cp.company_id = p.company_id
                               ORDER BY cp.id LIMIT 1), '') AS barcode
@@ -221,7 +223,13 @@ final class RepositorioPayloadSincronizacao
 
         return [
             "remote_product_id" => $productId,
-            "code" => $product["code"],
+            // Id do produto no Central (vínculo do instantâneo): o Central
+            // atualiza o mesmo produto mesmo quando o SKU muda no PC.
+            "central_product_id" => $product["remote_product_id"] === null ? null : (int) $product["remote_product_id"],
+            // Produto gravado antes da validação na origem com SKU que o
+            // Central recusa: segue com um SKU aceito, sem prender a fila. O
+            // instantâneo leva esse SKU de volta ao produto do PC.
+            "code" => RegrasCatalogoProdutos::corrigirCodigo((string) $product["code"], $productId),
             "name" => $product["name"],
             "category" => $product["category"],
             "active" => (int) $product["active"],

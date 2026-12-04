@@ -7,6 +7,8 @@ namespace App\Persistencia;
 use PDO;
 use RuntimeException;
 
+require_once __DIR__ . "/RegrasCatalogoProdutos.php";
+
 /**
  * Persiste inclusões e exclusões de produtos recebidas pela fila de eventos.
  * Compartilha a conexão do lote; a transação pertence ao endpoint consumidor.
@@ -19,10 +21,145 @@ final class RepositorioProdutosEventos
     {
     }
 
+    /**
+     * Conflitos de SKU ou de código de barras que só aparecem no Central (o PC
+     * não conhece os produtos das outras Dalas ainda não puxados). O evento é
+     * aceito sem o valor em conflito, para não prender a fila do PC; o
+     * instantâneo devolve ao PC o valor que ficou no Central.
+     *
+     * @var list<string>
+     */
+    private array $avisos = [];
+
+    /** @return list<string> */
+    public function consumirAvisos(): array
+    {
+        $avisos = $this->avisos;
+        $this->avisos = [];
+
+        return $avisos;
+    }
+
     /** @param array<string,mixed> $data */
     public function salvar(int $companyId, array $data): int
     {
-        return $this->salvarVarios($companyId, [$data])[0];
+        // PC novo informa o id do produto no Central (ou o SKU anterior):
+        // a edição de SKU atualiza o mesmo produto. PC antigo não manda esses
+        // campos e segue pelo código, como antes.
+        $editedId = $this->localizarProdutoEditado($companyId, $data);
+        $productId = $editedId !== null
+            ? $this->atualizarProdutoEditado($companyId, $editedId, $data)
+            : $this->salvarVarios($companyId, [$data])[0];
+        $this->trocarCodigoDeBarras($companyId, $productId, $data);
+
+        return $productId;
+    }
+
+    /** @param array<string,mixed> $data */
+    private function localizarProdutoEditado(int $companyId, array $data): ?int
+    {
+        $centralId = filter_var($data["central_product_id"] ?? null, FILTER_VALIDATE_INT);
+        if ($centralId !== false && $centralId !== null && $centralId > 0) {
+            $find = $this->connection->prepare(
+                "SELECT id FROM produtos WHERE id = :id AND company_id = :company_id LIMIT 1",
+            );
+            $find->execute(["id" => $centralId, "company_id" => $companyId]);
+            $id = (int) ($find->fetchColumn() ?: 0);
+            if ($id > 0) {
+                return $id;
+            }
+        }
+        $previousCode = trim((string) ($data["previous_code"] ?? ""));
+        if ($previousCode !== "" && $previousCode !== trim((string) ($data["code"] ?? ""))) {
+            $find = $this->connection->prepare(
+                "SELECT id FROM produtos WHERE company_id = :company_id AND code = :code LIMIT 1",
+            );
+            $find->execute(["company_id" => $companyId, "code" => $previousCode]);
+            $id = (int) ($find->fetchColumn() ?: 0);
+            if ($id > 0) {
+                return $id;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Atualiza SKU, nome, categoria e ativo do produto já identificado. Os
+     * códigos de barras não são tocados aqui: só mudam quando a edição do PC
+     * trocou o código (trocarCodigoDeBarras), para uma lista desatualizada do
+     * PC não apagar códigos incluídos pelo admin ou por outra Dala.
+     *
+     * @param array<string,mixed> $data
+     */
+    private function atualizarProdutoEditado(int $companyId, int $productId, array $data): int
+    {
+        $item = $this->normalizarProduto($data);
+        $codeOwner = $this->connection->prepare(
+            "SELECT id FROM produtos WHERE company_id = :company_id AND code = :code AND id <> :id LIMIT 1",
+        );
+        $codeOwner->execute(["company_id" => $companyId, "code" => $item["code"], "id" => $productId]);
+        $setCode = "code = :code, ";
+        $params = ["code" => $item["code"]];
+        if ($codeOwner->fetchColumn() !== false) {
+            $this->avisos[] = "SKU {$item["code"]} já pertence a outro produto no Central; "
+                . "o produto {$productId} manteve o SKU anterior e recebeu as demais alterações.";
+            $setCode = "";
+            $params = [];
+        }
+        $this->connection->prepare(
+            "UPDATE produtos SET {$setCode}name = :name, category = :category, active = :active
+             WHERE id = :id AND company_id = :company_id",
+        )->execute($params + [
+            "name" => $item["name"],
+            "category" => $item["category"],
+            "active" => $item["active"],
+            "id" => $productId,
+            "company_id" => $companyId,
+        ]);
+
+        return $productId;
+    }
+
+    /**
+     * Troca de código de barras feita no PC (previous_barcode -> barcode):
+     * remove só o código que saiu e inclui o novo, sem substituir a lista.
+     * Código novo de outro produto não muda de dono: o produto fica com o
+     * anterior e o instantâneo o devolve ao PC.
+     *
+     * @param array<string,mixed> $data
+     */
+    private function trocarCodigoDeBarras(int $companyId, int $productId, array $data): void
+    {
+        if (!array_key_exists("previous_barcode", $data)) {
+            return;
+        }
+        $previous = trim((string) $data["previous_barcode"]);
+        $barcode = trim((string) ($data["barcode"] ?? ""));
+        if ($barcode === "" || $previous === $barcode) {
+            return;
+        }
+        $owner = $this->connection->prepare(
+            "SELECT product_id FROM codigos_produtos WHERE company_id = :company_id AND barcode = :barcode LIMIT 1",
+        );
+        $owner->execute(["company_id" => $companyId, "barcode" => $barcode]);
+        $ownerId = $owner->fetchColumn();
+        if ($ownerId !== false && (int) $ownerId !== $productId) {
+            $this->avisos[] = "Código de barras {$barcode} já pertence a outro produto no Central; "
+                . "o produto {$productId} manteve os códigos anteriores.";
+            return;
+        }
+        if ($ownerId === false) {
+            $this->connection->prepare(
+                "INSERT INTO codigos_produtos (company_id, product_id, barcode) VALUES (:company_id, :product_id, :barcode)",
+            )->execute(["company_id" => $companyId, "product_id" => $productId, "barcode" => $barcode]);
+        }
+        if ($previous !== "") {
+            $this->connection->prepare(
+                "DELETE FROM codigos_produtos
+                 WHERE company_id = :company_id AND product_id = :product_id AND barcode = :barcode",
+            )->execute(["company_id" => $companyId, "product_id" => $productId, "barcode" => $previous]);
+        }
     }
 
     /**
@@ -88,7 +225,7 @@ final class RepositorioProdutosEventos
         $code = trim((string) ($data["code"] ?? ""));
         $name = trim((string) ($data["name"] ?? $code));
         $category = trim((string) ($data["category"] ?? ""));
-        if ($code === "" || $name === "" || !preg_match('/^[A-Za-z0-9À-ÿ _.,\/-]{1,80}$/u', $code)) {
+        if ($name === "" || !RegrasCatalogoProdutos::codigoValido($code)) {
             throw new RuntimeException("Produto recebido pela sincronização é inválido.");
         }
 
@@ -282,22 +419,8 @@ final class RepositorioProdutosEventos
             return $remoteId;
         }
 
-        $activeManifest = $this->connection->prepare(
-            "SELECT 1
-             FROM romaneio_itens ri
-             JOIN romaneios r ON r.id = ri.romaneio_id AND r.company_id = :company_id
-             WHERE ri.product_id = :product_id
-               AND (r.status NOT IN ('FINALIZADO', 'CANCELADO')
-                    OR EXISTS (
-                        SELECT 1 FROM carregamentos c
-                        WHERE c.company_id = r.company_id AND c.romaneio_id = r.id
-                          AND c.state IN ('PREPARANDO', 'CARREGANDO', 'PAUSADO', 'FINALIZANDO', 'EMERGENCIA')
-                    ))
-             LIMIT 1",
-        );
-        $activeManifest->execute(["company_id" => $companyId, "product_id" => $productId]);
-        if ($activeManifest->fetchColumn() !== false) {
-            throw new RuntimeException("Não é possível excluir o produto enquanto ele estiver vinculado a um romaneio ativo.");
+        if (RegrasCatalogoProdutos::possuiRomaneioAtivo($this->connection, $companyId, $productId)) {
+            throw new RuntimeException(RegrasCatalogoProdutos::ERRO_ROMANEIO_ATIVO);
         }
 
         $this->connection->prepare(

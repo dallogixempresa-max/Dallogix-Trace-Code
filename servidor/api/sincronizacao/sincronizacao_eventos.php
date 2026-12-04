@@ -89,6 +89,8 @@ $events = isset($payload["events"]) && is_array($payload["events"])
 $processed = 0;
 $ignored = 0;
 $mappings = [];
+// [produtos] Conflitos de SKU/código de barras aceitos com aviso (não prendem a fila).
+$productWarnings = [];
 if ($events === []) {
     responder_json(["error" => "Nenhum evento de sincronização foi informado."], 422);
 }
@@ -273,6 +275,19 @@ try {
 
         if (in_array($action, ["PRODUTO_CADASTRADO", "PRODUTO_ATUALIZADO"], true)) {
             $entityId = $productEventsRepository->salvar($companyId, $data);
+            // [produtos] O PC grava o id do Central no produto local e deixa de
+            // depender do SKU para casar o produto no instantâneo. PC antigo
+            // ignora a chave product_id.
+            $mappings[] = [
+                "event_uuid" => $eventUuid,
+                "aggregate_type" => $entityType,
+                "aggregate_id" => (int) ($event["aggregate_id"] ?? 0),
+                "local" => ["product_id" => (int) ($event["aggregate_id"] ?? 0)],
+                "remote" => ["product_id" => $entityId],
+            ];
+            foreach ($productEventsRepository->consumirAvisos() as $productWarning) {
+                $productWarnings[] = $productWarning;
+            }
         }
 
         if ($action === "PRODUTO_EXCLUIDO") {
@@ -1289,4 +1304,23 @@ try {
     responder_json(["error" => $exception->getMessage()], 422);
 }
 
-responder_json(["data" => ["processed" => $processed, "ignored" => $ignored, "mappings" => $mappings]]);
+// [produtos] Aviso visível no Central (logs de erro da empresa) e na resposta.
+foreach ($productWarnings as $productWarning) {
+    try {
+        $pdo->prepare(
+            "INSERT INTO logs_erros (company_id, user_id, origem, mensagem, contexto)
+             VALUES (:company_id, NULL, 'sincronizacao.produtos.conflito', :mensagem, :contexto)",
+        )->execute([
+            "company_id" => $companyId,
+            "mensagem" => mb_substr($productWarning, 0, 1000),
+            "contexto" => json_encode(["installation_id" => $installationId], JSON_UNESCAPED_UNICODE),
+        ]);
+    } catch (Throwable $loggingException) {
+        error_log("Dallogix Trace [sincronizacao.produtos.conflito]: {$productWarning}");
+    }
+}
+$responseData = ["processed" => $processed, "ignored" => $ignored, "mappings" => $mappings];
+if ($productWarnings !== []) {
+    $responseData["warnings"] = $productWarnings;
+}
+responder_json(["data" => $responseData]);
