@@ -82,6 +82,9 @@ if (file_put_contents($temporaryPath, $pdf, LOCK_EX) !== strlen($pdf)
 }
 $evidenceManifest = json_encode([
     "version" => 3,
+    // Origem do PDF: o Central não sobrescreve um PDF publicado pelo PC.
+    "source" => "instalacao_local",
+    "source_installation_id" => (int) $installationId,
     "pdf_sha256" => $expectedHash,
     "evidence_identity_sha256" => $evidenceIdentity !== "" ? $evidenceIdentity : null,
     "no_read_count" => (int) $evidenceNoReadCount,
