@@ -100,6 +100,20 @@ final class RepositorioPayloadSincronizacao
             return $payload;
         }
 
+        // ===== Frente operacional (início) =====
+        $operationalData = $this->prepararDadosOperacionais(
+            $action,
+            trim((string) ($event["aggregate_type"] ?? $payload["entity_type"] ?? "")),
+            $data,
+            $companyId,
+            $entityId,
+        );
+        if ($operationalData !== null) {
+            $payload["data"] = $operationalData;
+            return $payload;
+        }
+        // ===== Frente operacional (fim) =====
+
         if ($action === "RELATORIO_AUDITORIA_PUBLICADO") {
             $sourceManifestId = filter_var(
                 $data["source_romaneio_id"] ?? $entityId,
@@ -152,6 +166,175 @@ final class RepositorioPayloadSincronizacao
         }
 
         return $payload;
+    }
+
+    /**
+     * Frente operacional: completa com o estado atual no PC os eventos de
+     * ocorrência, retorno, evidência (foto de falha), alerta de fim de carga e
+     * comando, para o Central gravar o mesmo registro ligado ao carregamento
+     * central. Campos novos são opcionais: um Central antigo só os audita.
+     *
+     * @return array<string,mixed>|null null quando o evento não é desta frente.
+     */
+    private function prepararDadosOperacionais(
+        string $action,
+        string $entityType,
+        array $data,
+        int $companyId,
+        int $entityId,
+    ): ?array {
+        if ($entityType === "ocorrencia" && in_array($action, ["OCORRENCIA_REGISTRADA", "FALHA_SEM_LEITURA", "PRODUTO_INCORRETO"], true)) {
+            $statement = $this->connection->prepare(
+                "SELECT carregamento_id, type, quantity, description, created_at
+                 FROM ocorrencias WHERE id = :id AND company_id = :company_id LIMIT 1",
+            );
+            $statement->execute(["id" => $entityId, "company_id" => $companyId]);
+            $occurrence = $statement->fetch(PDO::FETCH_ASSOC);
+            if ($occurrence !== false) {
+                $data["occurrence_type"] = (string) $occurrence["type"];
+                $data["quantity"] = (int) $occurrence["quantity"];
+                $data["description"] = $occurrence["description"];
+                $data["created_at"] = $occurrence["created_at"];
+                if (!isset($data["carregamento_id"]) && $occurrence["carregamento_id"] !== null) {
+                    $data["carregamento_id"] = (int) $occurrence["carregamento_id"];
+                }
+            }
+            return $this->comCarregamentoRemoto($companyId, $data, 0);
+        }
+
+        if ($action === "RETORNO_REGISTRADO" && $entityType === "retorno") {
+            $statement = $this->connection->prepare(
+                "SELECT r.created_at FROM retornos r
+                 JOIN carregamentos c ON c.id = r.carregamento_id
+                 WHERE r.id = :id AND c.company_id = :company_id LIMIT 1",
+            );
+            $statement->execute(["id" => $entityId, "company_id" => $companyId]);
+            $createdAt = $statement->fetchColumn();
+            if ($createdAt !== false && $createdAt !== null) {
+                $data["created_at"] = (string) $createdAt;
+            }
+            $readingId = (int) ($data["leitura_id"] ?? 0);
+            if ($readingId > 0) {
+                $reading = $this->connection->prepare(
+                    "SELECT product_id, barcode FROM leituras WHERE id = :id AND company_id = :company_id LIMIT 1",
+                );
+                $reading->execute(["id" => $readingId, "company_id" => $companyId]);
+                $row = $reading->fetch(PDO::FETCH_ASSOC);
+                if ($row !== false) {
+                    $data["product_id"] = $row["product_id"] === null ? null : (int) $row["product_id"];
+                    $data["barcode"] = $row["barcode"];
+                }
+                $syncUuid = $this->eventoDaLeitura($companyId, $readingId);
+                if ($syncUuid !== null) {
+                    $data["leitura_sync_event_uuid"] = $syncUuid;
+                }
+            }
+            return $this->comCarregamentoRemoto($companyId, $data, 0);
+        }
+
+        if ($action === "ALERTA_FIM_CARGA" && $entityType === "carregamento") {
+            return $this->comCarregamentoRemoto($companyId, $data, $entityId);
+        }
+
+        if ($entityType === "evidence_request") {
+            $statement = $this->connection->prepare(
+                "SELECT r.carregamento_id, r.reason, r.status, r.requested_at, r.captured_at,
+                        r.image_sha256, r.error_message, s.event_uuid AS sensor_event_uuid
+                 FROM solicitacoes_imagens_evidencia r
+                 JOIN carregamentos c ON c.id = r.carregamento_id
+                 LEFT JOIN eventos_sensor s ON s.id = r.sensor_event_id
+                 WHERE r.id = :id AND c.company_id = :company_id LIMIT 1",
+            );
+            $statement->execute(["id" => $entityId, "company_id" => $companyId]);
+            $request = $statement->fetch(PDO::FETCH_ASSOC);
+            if ($request === false) {
+                return $data;
+            }
+            $data["carregamento_id"] = (int) $request["carregamento_id"];
+            $data["evidence_request"] = [
+                "sensor_event_uuid" => $request["sensor_event_uuid"],
+                "reason" => $request["reason"],
+                "status" => $request["status"],
+                "requested_at" => $request["requested_at"],
+                "captured_at" => $request["captured_at"],
+                "image_sha256" => $request["image_sha256"],
+                "error_message" => $request["error_message"],
+            ];
+            $imageId = (int) ($data["image_id"] ?? 0);
+            if ($action === "KEYENCE_IMAGEM_EVIDENCIA_RECEBIDA" && $imageId > 0) {
+                $image = $this->connection->prepare(
+                    "SELECT reason, captured_at, reading_id, path FROM imagens
+                     WHERE id = :id AND company_id = :company_id LIMIT 1",
+                );
+                $image->execute(["id" => $imageId, "company_id" => $companyId]);
+                $row = $image->fetch(PDO::FETCH_ASSOC);
+                if ($row !== false) {
+                    $readingId = $row["reading_id"] === null ? 0 : (int) $row["reading_id"];
+                    $data["image"] = [
+                        "reason" => $row["reason"],
+                        "captured_at" => $row["captured_at"],
+                        "reading_id" => $readingId > 0 ? $readingId : null,
+                        "reading_sync_event_uuid" => $readingId > 0 ? $this->eventoDaLeitura($companyId, $readingId) : null,
+                        "sha256" => strtolower(trim((string) ($data["sha256"] ?? ""))),
+                        "path" => (string) $row["path"],
+                    ];
+                }
+            }
+            return $this->comCarregamentoRemoto($companyId, $data, 0);
+        }
+
+        if (in_array($action, ["COMANDO_CLP_CONCLUIDO", "COMANDO_CLP_EXPIRADO"], true) && $entityType === "solicitacao_comando_clp") {
+            $statement = $this->connection->prepare(
+                "SELECT remote_command_id, requested_at, completed_at FROM solicitacoes_comandos_clp
+                 WHERE id = :id AND company_id = :company_id LIMIT 1",
+            );
+            $statement->execute(["id" => $entityId, "company_id" => $companyId]);
+            $command = $statement->fetch(PDO::FETCH_ASSOC);
+            if ($command !== false) {
+                $data["command_requested_at"] = $command["requested_at"];
+                $data["command_completed_at"] = $command["completed_at"];
+                // Eventos de comando substituído ou cancelado não levavam o id
+                // central: sem ele o Central deixava o próprio comando PENDENTE.
+                if ((int) ($data["remote_command_id"] ?? 0) <= 0 && (int) ($command["remote_command_id"] ?? 0) > 0) {
+                    $data["remote_command_id"] = (int) $command["remote_command_id"];
+                }
+            }
+            if ((int) ($data["remote_carregamento_id"] ?? 0) > 0) {
+                return $data;
+            }
+            return $this->comCarregamentoRemoto($companyId, $data, 0);
+        }
+
+        return null;
+    }
+
+    /** @return array<string,mixed> */
+    private function comCarregamentoRemoto(int $companyId, array $data, int $fallbackLoadingId): array
+    {
+        $sourceLoadingId = filter_var($data["carregamento_id"] ?? null, FILTER_VALIDATE_INT);
+        $sourceLoadingId = $sourceLoadingId !== false && $sourceLoadingId > 0 ? (int) $sourceLoadingId : $fallbackLoadingId;
+        if ($sourceLoadingId > 0) {
+            $remoteLoadingId = $this->buscarCarregamentoRemoto($companyId, $sourceLoadingId);
+            if ($remoteLoadingId !== null) {
+                $data["remote_carregamento_id"] = $remoteLoadingId;
+            }
+        }
+        return $data;
+    }
+
+    /** UUID do evento LEITURA_REGISTRADA da leitura local, que o Central grava em leituras.sync_event_uuid. */
+    private function eventoDaLeitura(int $companyId, int $readingId): ?string
+    {
+        $statement = $this->connection->prepare(
+            "SELECT event_uuid FROM logs_auditoria
+             WHERE company_id = :company_id AND action = 'LEITURA_REGISTRADA'
+               AND entity_type = 'leitura' AND entity_id = :reading_id
+             ORDER BY id LIMIT 1",
+        );
+        $statement->execute(["company_id" => $companyId, "reading_id" => $readingId]);
+        $uuid = $statement->fetchColumn();
+
+        return $uuid === false || $uuid === null || trim((string) $uuid) === "" ? null : (string) $uuid;
     }
 
     /** @return array<string,mixed>|null */
