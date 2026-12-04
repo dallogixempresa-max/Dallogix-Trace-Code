@@ -35,4 +35,23 @@ final class PoliticaGestaoPcIndustrial
     {
         return $master || ($actorCompanyId !== null && $actorCompanyId > 0 && $actorCompanyId === $installationCompanyId);
     }
+
+    /**
+     * Um PC já ativado guarda a sua Dala na base local e só aceita, no
+     * instantâneo e nos eventos, a Dala do Central de mesmo identificador.
+     * Vinculá-lo a uma Dala de outro identificador trava a sincronização dele
+     * (e do PC dono daquela Dala). Retorna o motivo da recusa ou null.
+     */
+    public static function motivoRecusaVinculoDala(
+        bool $pcAtivado,
+        ?string $codigoDalaLocalDoPc,
+        string $codigoDalaEscolhida,
+    ): ?string {
+        $local = trim((string) $codigoDalaLocalDoPc);
+        if (!$pcAtivado || $local === "" || $local === trim($codigoDalaEscolhida)) {
+            return null;
+        }
+        return "Este PC já foi ativado e mantém a Dala local \"{$local}\". Vincule-o de novo à Dala de "
+            . "identificador \"{$local}\": uma Dala de outro identificador travaria a sincronização do PC.";
+    }
 }

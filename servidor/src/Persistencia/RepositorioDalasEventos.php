@@ -255,9 +255,11 @@ final class RepositorioDalasEventos
 
         // O próprio PC excluiu a sua única Dala: o próximo DALA_CADASTRADA
         // dele precisa poder vincular a Dala nova, mesmo que o vínculo anterior
-        // tenha sido feito pela Master (auto_link_first_dala = 0).
+        // tenha sido feito pela Master (auto_link_first_dala = 0). Sem Dala
+        // local, o PC pode ser vinculado a qualquer Dala livre (last_equipment_code).
         $this->connection->prepare(
-            "UPDATE instalacoes_industriais SET equipment_id = NULL, auto_link_first_dala = 1
+            "UPDATE instalacoes_industriais SET equipment_id = NULL, auto_link_first_dala = 1,
+                 last_equipment_code = NULL
              WHERE id = :installation_id AND company_id = :company_id AND equipment_id = :equipment_id",
         )->execute([
             "installation_id" => $installationId,

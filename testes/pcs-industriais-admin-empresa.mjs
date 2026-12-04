@@ -46,6 +46,21 @@ test("o admin da empresa vê todos os PCs industriais na tela de Dalas", () => {
   assert.doesNotMatch(html, /generate-industrial-pc-code|archive-industrial-pc|delete-industrial-pc/, "ações comerciais continuam da Master");
 });
 
+test("PC ativado desvinculado só recebe a Dala de mesmo identificador da sua Dala local", () => {
+  const html = dalas(store({
+    industrialInstallations: [
+      { id: 21, name: "PC-A", equipment_id: null, activated: true, local_equipment_code: "dala_a", status: "ONLINE", access_blocked: false, archived: false },
+    ],
+    industrialEquipmentOptions: [
+      { id: 1, name: "Dala A", equipment_code: "dala_a", industrial_pc_id: null },
+      { id: 2, name: "Dala B", equipment_code: "dala_b", industrial_pc_id: null },
+    ],
+  }));
+  assert.match(html, /<option value="1">Dala A · dala_a<\/option>/);
+  assert.doesNotMatch(html, /<option value="2">/, "trocar o PC da Dala A pela Dala B trava a sincronização");
+  assert.match(html, /Dala local do PC: <code>dala_a<\/code>/);
+});
+
 test("PC sem Dala aparece mesmo se a empresa ainda não tem Dala", () => {
   const html = dalas(store({ equipments: [] }));
   assert.match(html, /PCs industriais/);

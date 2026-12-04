@@ -63,7 +63,9 @@ if ($method === "GET") {
                 CASE WHEN p.activation_code_used_at IS NULL AND p.activation_code_expires_at > NOW()
                        AND p.access_blocked_at IS NULL AND p.archived_at IS NULL
                      THEN p.activation_code ELSE NULL END AS activation_code,
-                p.details AS pc_details, e.name AS equipment_name, e.equipment_code
+                p.details AS pc_details, e.name AS equipment_name, e.equipment_code,
+                CASE WHEN p.equipment_id IS NULL AND p.sync_token_hash IS NOT NULL
+                     THEN p.last_equipment_code ELSE NULL END AS local_equipment_code
          FROM instalacoes_industriais p
          LEFT JOIN equipamentos e ON e.id = p.equipment_id AND e.company_id = p.company_id
          WHERE p.company_id = :company_id AND p.id > :cursor" . ($includeArchived ? "" : " AND p.archived_at IS NULL") . "
@@ -247,8 +249,8 @@ if ($action === "assign_equipment") {
     $pdo->beginTransaction();
     try {
         $installation = $pdo->prepare(
-            "SELECT company_id, equipment_id, sync_token_hash, access_blocked_at, archived_at FROM instalacoes_industriais
-             WHERE id = :id LIMIT 1 FOR UPDATE"
+            "SELECT company_id, equipment_id, sync_token_hash, access_blocked_at, archived_at, last_equipment_code
+             FROM instalacoes_industriais WHERE id = :id LIMIT 1 FOR UPDATE"
         );
         $installation->execute(["id" => $installationId]);
         $row = $installation->fetch();
@@ -263,11 +265,21 @@ if ($action === "assign_equipment") {
             throw new RuntimeException("Este PC já foi ativado e está vinculado a uma Dala. Desvincule a Dala atual antes de escolher outra.");
         }
         $equipment = $pdo->prepare(
-            "SELECT id FROM equipamentos WHERE id = :id AND company_id = :company_id LIMIT 1 FOR UPDATE"
+            "SELECT equipment_code FROM equipamentos WHERE id = :id AND company_id = :company_id LIMIT 1 FOR UPDATE"
         );
         $equipment->execute(["id" => $equipmentId, "company_id" => $row["company_id"]]);
-        if (!$equipment->fetchColumn()) {
+        $equipmentCode = $equipment->fetchColumn();
+        if ($equipmentCode === false) {
             throw new RuntimeException("A Dala selecionada não pertence a esta empresa.");
+        }
+        // PC ativado com Dala local só volta para a Dala de mesmo identificador.
+        $refusal = PoliticaGestaoPcIndustrial::motivoRecusaVinculoDala(
+            $row["sync_token_hash"] !== null,
+            $row["last_equipment_code"] === null ? null : (string) $row["last_equipment_code"],
+            (string) $equipmentCode,
+        );
+        if ($refusal !== null) {
+            throw new RuntimeException($refusal);
         }
         $assigned = $pdo->prepare(
             "SELECT id FROM instalacoes_industriais WHERE equipment_id = :equipment_id AND id <> :id LIMIT 1"
@@ -277,7 +289,8 @@ if ($action === "assign_equipment") {
             throw new RuntimeException("Esta Dala já está vinculada a outro PC industrial.");
         }
         $update = $pdo->prepare(
-            "UPDATE instalacoes_industriais SET equipment_id = :equipment_id, auto_link_first_dala = 0
+            "UPDATE instalacoes_industriais SET equipment_id = :equipment_id, auto_link_first_dala = 0,
+                 last_equipment_code = NULL
              WHERE id = :id AND company_id = :company_id"
         );
         $update->execute([
@@ -314,8 +327,10 @@ if ($action === "unassign_equipment") {
     $pdo->beginTransaction();
     try {
         $statement = $pdo->prepare(
-            "SELECT company_id, equipment_id, name FROM instalacoes_industriais
-             WHERE id = :id LIMIT 1 FOR UPDATE"
+            "SELECT p.company_id, p.equipment_id, p.name, p.sync_token_hash, e.equipment_code
+             FROM instalacoes_industriais p
+             LEFT JOIN equipamentos e ON e.id = p.equipment_id AND e.company_id = p.company_id
+             WHERE p.id = :id LIMIT 1 FOR UPDATE"
         );
         $statement->execute(["id" => $installationId]);
         $row = $statement->fetch();
@@ -340,10 +355,19 @@ if ($action === "unassign_equipment") {
         if ($activeLoading->fetchColumn() !== false) {
             throw new RuntimeException("Não é possível desvincular o PC enquanto a Dala estiver operando um carregamento.");
         }
+        // O PC ativado continua com a Dala na base local: guarde o identificador
+        // para que o próximo vínculo não o ligue a uma Dala de outro código.
         $pdo->prepare(
-            "UPDATE instalacoes_industriais SET equipment_id = NULL, auto_link_first_dala = 1
+            "UPDATE instalacoes_industriais SET equipment_id = NULL, auto_link_first_dala = 1,
+                 last_equipment_code = :last_equipment_code
              WHERE id = :id AND company_id = :company_id"
-        )->execute(["id" => $installationId, "company_id" => (int) $row["company_id"]]);
+        )->execute([
+            "id" => $installationId,
+            "company_id" => (int) $row["company_id"],
+            "last_equipment_code" => $row["sync_token_hash"] !== null && $row["equipment_code"] !== null
+                ? (string) $row["equipment_code"]
+                : null,
+        ]);
         registrar_evento_operacional($pdo, $actor, "PC_INDUSTRIAL_DALA_DESVINCULADA", "instalacao_industrial", $installationId, [
             "company_id" => (int) $row["company_id"],
             "previous_equipment_id" => (int) $row["equipment_id"],

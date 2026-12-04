@@ -656,6 +656,10 @@ body .dalas-screen-v2 .dala-action-v2 {
   gap: 6px;
   margin-top: 6px;
 }
+.industrial-pcs-section .industrial-pc-local-dala {
+  display: block;
+  margin-top: 4px;
+}
 .industrial-pcs-section .industrial-pc-status {
   font-weight: 600;
 }

@@ -46,12 +46,12 @@ $pdo->exec("CREATE TABLE dispositivos (id INTEGER PRIMARY KEY, company_id INTEGE
 $pdo->exec("CREATE TABLE gatilhos_dala (id INTEGER PRIMARY KEY, equipment_id INTEGER)");
 $pdo->exec("CREATE TABLE acoes_dala (id INTEGER PRIMARY KEY, equipment_id INTEGER)");
 $pdo->exec("CREATE TABLE status_dispositivos (id INTEGER PRIMARY KEY, equipment_id INTEGER)");
-$pdo->exec("CREATE TABLE instalacoes_industriais (id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL, equipment_id INTEGER NULL, auto_link_first_dala INTEGER NOT NULL DEFAULT 1)");
+$pdo->exec("CREATE TABLE instalacoes_industriais (id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL, equipment_id INTEGER NULL, auto_link_first_dala INTEGER NOT NULL DEFAULT 1, last_equipment_code TEXT NULL)");
 
 $pdo->exec("INSERT INTO equipamentos (id, company_id, equipment_code) VALUES (3, 7, 'dala_a')");
 $pdo->exec("INSERT INTO carregamentos (id, company_id, equipment_id, state) VALUES (10, 7, 3, 'FINALIZADO'), (11, 7, 3, 'AGUARDANDO')");
 // Vínculo feito pela Master: auto_link_first_dala = 0.
-$pdo->exec("INSERT INTO instalacoes_industriais (id, company_id, equipment_id, auto_link_first_dala) VALUES (2, 7, 3, 0)");
+$pdo->exec("INSERT INTO instalacoes_industriais (id, company_id, equipment_id, auto_link_first_dala, last_equipment_code) VALUES (2, 7, 3, 0, 'dala_antiga')");
 
 (new RepositorioDalasEventos($pdo))->excluirDalaVinculada(7, 2, 3);
 
@@ -67,7 +67,11 @@ verificar(
     (string) $pdo->query("SELECT state FROM carregamentos WHERE id = 10")->fetchColumn() === "FINALIZADO",
     "O histórico finalizado não pode mudar de estado.",
 );
-$installation = $pdo->query("SELECT equipment_id, auto_link_first_dala FROM instalacoes_industriais WHERE id = 2")->fetch();
+$installation = $pdo->query("SELECT equipment_id, auto_link_first_dala, last_equipment_code FROM instalacoes_industriais WHERE id = 2")->fetch();
+verificar(
+    $installation["last_equipment_code"] === null,
+    "PC sem Dala local continuou preso ao identificador da Dala excluída.",
+);
 verificar($installation["equipment_id"] === null, "O PC continuou vinculado à Dala excluída.");
 verificar(
     (int) $installation["auto_link_first_dala"] === 1,

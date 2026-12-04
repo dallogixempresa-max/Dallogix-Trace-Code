@@ -48,4 +48,32 @@ verificar(
     "O administrador da empresa não vê os PCs arquivados.",
 );
 
+// Trocar o PC da Dala A pela Dala B: o PC-A ativado mantém a Dala local
+// "dala_a"; ligá-lo à "dala_b" travaria o instantâneo e o lote de eventos.
+verificar(
+    PoliticaGestaoPcIndustrial::motivoRecusaVinculoDala(true, "dala_a", "dala_b") !== null,
+    "PC ativado com Dala local foi vinculado a uma Dala de outro identificador.",
+);
+verificar(
+    str_contains((string) PoliticaGestaoPcIndustrial::motivoRecusaVinculoDala(true, "dala_a", "dala_b"), "dala_a"),
+    "A recusa não diz qual Dala o PC mantém.",
+);
+verificar(PoliticaGestaoPcIndustrial::motivoRecusaVinculoDala(true, "dala_a", "dala_a") === null, "PC não volta para a própria Dala.");
+verificar(PoliticaGestaoPcIndustrial::motivoRecusaVinculoDala(true, null, "dala_b") === null, "PC sem Dala local não pode ser vinculado.");
+verificar(PoliticaGestaoPcIndustrial::motivoRecusaVinculoDala(false, "dala_a", "dala_b") === null, "PC não ativado não pode ser vinculado.");
+verificar(
+    (bool) preg_match('/\$action === "assign_equipment".*?motivoRecusaVinculoDala\(.*?\$action === "unassign_equipment"/s', $endpoint),
+    "O vínculo da Dala não consulta a Dala local do PC ativado.",
+);
+verificar(
+    (bool) preg_match('/\$action === "unassign_equipment".*?last_equipment_code = :last_equipment_code/s', $endpoint),
+    "Desvincular não guarda o identificador da Dala local do PC.",
+);
+verificar(str_contains($endpoint, "AS local_equipment_code"), "A lista não informa a Dala local do PC desvinculado.");
+$migration = (string) @file_get_contents(__DIR__ . "/../banco-de-dados/migrations/091_dala_local_pc_industrial.sql");
+verificar(
+    str_contains($migration, "information_schema.columns") && str_contains($migration, "last_equipment_code"),
+    "Migration idempotente da Dala local do PC ausente.",
+);
+
 echo "Gestão diária dos PCs industriais liberada ao administrador da empresa.\n";

@@ -50,10 +50,17 @@ export function industrialPcsSection(store) {
     const blocked = Boolean(installation.access_blocked);
     const archived = Boolean(installation.archived);
     const hasDala = Boolean(installation.equipment_id);
-    const freeDalas = equipmentOptions.filter((equipment) => !equipment.industrial_pc_id);
+    // PC ativado mantém a Dala local: só pode voltar para a Dala de mesmo
+    // identificador (outra travaria a sincronização dele).
+    const localCode = activated && !hasDala ? String(installation.local_equipment_code || "") : "";
+    const freeDalas = equipmentOptions.filter((equipment) => !equipment.industrial_pc_id
+      && (!localCode || String(equipment.equipment_code) === localCode));
+    const localNote = localCode && !archived
+      ? `<small class="industrial-pc-local-dala">Dala local do PC: <code>${esc(localCode)}</code>. Ele só pode ser vinculado à Dala com esse identificador.</small>`
+      : "";
     const dala = hasDala
       ? `<strong>${esc(installation.equipment_name || "Dala")}</strong>${installation.equipment_code ? ` <code>${esc(installation.equipment_code)}</code>` : ""}`
-      : "<span>Sem Dala</span>";
+      : `<span>Sem Dala</span>${localNote}`;
     const linkControl = !hasDala && !archived && !blocked && freeDalas.length
       ? `<form class="industrial-pc-link-form" data-installation-id="${id}"><select name="equipment_id" aria-label="Dala do PC ${name}" required><option value="">Selecione uma Dala</option>${freeDalas.map((equipment) => `<option value="${Number(equipment.id)}">${esc(equipment.name)} · ${esc(equipment.equipment_code)}</option>`).join("")}</select><button class="dala-action-v2" data-action="link-industrial-pc-dala" type="button">Vincular Dala</button></form>`
       : "";
