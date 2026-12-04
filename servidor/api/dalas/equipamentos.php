@@ -3,10 +3,12 @@ declare(strict_types=1);
 
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
 require_once __DIR__ . "/../../src/Aplicacao/InicializadorAcoesDala.php";
+require_once __DIR__ . "/../../src/Aplicacao/PoliticaDalaCentral.php";
 require_once __DIR__ . "/../../src/Aplicacao/ProvisionadorDispositivosLocais.php";
 require_once __DIR__ . "/../../src/Aplicacao/ValidadorCodigoDala.php";
 
 use App\Aplicacao\InicializadorAcoesDala;
+use App\Aplicacao\PoliticaDalaCentral;
 use App\Aplicacao\ProvisionadorDispositivosLocais;
 use App\Aplicacao\ValidadorCodigoDala;
 
@@ -313,6 +315,15 @@ if ($_SERVER["REQUEST_METHOD"] === "PUT") {
         json_response(["error" => "Dala não encontrada."], 404);
     }
     $data = $validatePayload($payload);
+    // Dalas/PCs: o identificador liga a Dala do Central à Dala local do PC.
+    $codeChangeRefusal = PoliticaDalaCentral::motivoRecusaTrocaIdentificador(
+        trace_e_instalacao_local(),
+        (string) $existingDala["equipment_code"],
+        $data["code"],
+    );
+    if ($codeChangeRefusal !== null) {
+        json_response(["error" => $codeChangeRefusal], 422);
+    }
     try {
         $pdo->beginTransaction();
         $update = $pdo->prepare(
@@ -388,6 +399,19 @@ if ($_SERVER["REQUEST_METHOD"] === "DELETE") {
     }
     try {
         $pdo->beginTransaction();
+        // Dalas/PCs: no Central, não exclui a Dala de um PC ativo nem a que
+        // está operando uma carga (o PC ficaria sem sincronizar).
+        if (!trace_e_instalacao_local()) {
+            $deleteRefusal = PoliticaDalaCentral::motivoRecusaExclusao(
+                $pdo,
+                (int) $user["company_id"],
+                (int) $id,
+            );
+            if ($deleteRefusal !== null) {
+                $pdo->rollBack();
+                json_response(["error" => $deleteRefusal], 409);
+            }
+        }
         $activeLoadings = $pdo->prepare(
             "SELECT c.id, c.state, c.remote_carregamento_id
              FROM carregamentos c
