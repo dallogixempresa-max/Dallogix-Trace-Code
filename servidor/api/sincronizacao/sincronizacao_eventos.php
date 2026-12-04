@@ -1357,22 +1357,43 @@ try {
             }
         }
         if ($action === "RETORNO_REGISTRADO" && $entityType === "retorno") {
+            // Carregamento ou leitura de origem não localizados (Dala excluída
+            // ou revinculada, histórico anterior ao revínculo): o retorno fica
+            // só na auditoria, com aviso, e o lote segue. Nunca descontar às
+            // cegas uma saca sem a leitura de origem no Central.
             $returnLoadingId = $resolveEventLoadingId($companyId, $data);
-            if ($returnLoadingId === null) {
-                throw new RuntimeException("Não foi possível localizar o carregamento do retorno sincronizado.");
-            }
-            $entityId = $operationalEventsRepository->registrarRetorno(
+            $returnReading = $returnLoadingId === null ? null : $operationalEventsRepository->localizarLeituraDeOrigem(
+                $companyId,
+                $returnLoadingId,
+                trim((string) ($data["leitura_sync_event_uuid"] ?? "")),
+                (int) ($data["leitura_id"] ?? 0),
+            );
+            $returnId = $returnLoadingId === null || $returnReading === null ? null : $operationalEventsRepository->registrarRetorno(
                 $companyId,
                 $returnLoadingId,
                 $eventUuid,
                 $data,
-                $operationalEventsRepository->localizarLeituraDeOrigem(
-                    $companyId,
-                    $returnLoadingId,
-                    trim((string) ($data["leitura_sync_event_uuid"] ?? "")),
-                    (int) ($data["leitura_id"] ?? 0),
-                ),
+                $returnReading,
             );
+            if ($returnId !== null) {
+                $entityId = $returnId;
+            } else {
+                $entityType = "retorno_origem";
+                registrar_log_erro(
+                    new RuntimeException($returnLoadingId === null
+                        ? "Retorno sincronizado sem carregamento no Central; mantido só na auditoria."
+                        : "Retorno sincronizado sem a leitura de origem no Central; a saca não foi descontada."),
+                    "sincronizacao.eventos.retorno",
+                    [
+                        "company_id" => $companyId,
+                        "contexto" => [
+                            "installation_id" => $installationId,
+                            "event_uuid" => $eventUuid,
+                            "source_retorno_id" => $operationalSourceId,
+                        ],
+                    ],
+                );
+            }
         }
         if ($entityType === "evidence_request" && is_array($data["evidence_request"] ?? null) && $installationEquipmentId !== null) {
             $evidenceLoadingId = $resolveEventLoadingId($companyId, $data);

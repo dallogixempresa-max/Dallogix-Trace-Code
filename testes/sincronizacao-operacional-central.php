@@ -104,9 +104,11 @@ verificar(
     "O Central grava a leitura RETORNO como o PC.",
 );
 verificar($repository->registrarRetorno(1, 50, "cccccccc-0000-4000-8000-000000000009", ["reason" => "duplicado"], $reading) === $returnId, "A mesma leitura não é retornada duas vezes.");
-$repository->registrarRetorno(1, 50, "cccccccc-0000-4000-8000-000000000002", ["reason" => "sem leitura central", "product_id" => 15, "barcode" => "789"], null);
-verificar($pdo->query("SELECT product_id FROM leituras WHERE sync_event_uuid = 'cccccccc-0000-4000-8000-000000000002'")->fetchColumn() === 5, "Sem a leitura central, o produto vem do id do PC.");
-verificar($returnedBags() === 2, "Os dois retornos entram na quantidade retornada.");
+verificar($repository->registrarRetorno(1, 50, "cccccccc-0000-4000-8000-000000000002", ["reason" => "sem leitura central", "product_id" => 15, "barcode" => "789"], null) === null,
+    "Sem a leitura de origem no Central o retorno não é gravado.");
+verificar($pdo->query("SELECT COUNT(*) FROM leituras WHERE sync_event_uuid = 'cccccccc-0000-4000-8000-000000000002'")->fetchColumn() == 0,
+    "Sem a leitura de origem não há leitura RETORNO no Central.");
+verificar($returnedBags() === 1, "Retorno sem leitura de origem não desconta a contagem válida às cegas.");
 
 // 3) Foto de falha: solicitação, estado e arquivo chegam durante a operação.
 $storage = sys_get_temp_dir() . "/trace-evidencias-" . bin2hex(random_bytes(4));
@@ -298,6 +300,41 @@ verificar($runAlert($newPcEvent) === ["carregamento", 50] && $pdo->query($alertS
 $unknown = ["event_uuid" => "eeeeeeee-0000-4000-8000-000000000004", "aggregate_type" => "carregamento", "aggregate_id" => 99,
     "payload" => ["action" => "ALERTA_FIM_CARGA", "data" => ["message" => "sem vínculo"]]];
 verificar($runAlert($unknown)[0] === "carregamento_origem" && $pdo->query($alertSql)->fetchColumn() === "faltam 1 sacas", "Alerta sem carregamento central não aparece em outra carga.");
+
+// Retorno sem carregamento ou sem leitura de origem no Central: fica na
+// auditoria com aviso e o lote segue (antes lançava exceção e travava a fila).
+$returnCode = $endpointBlock('$resolveLoadingId = static function') . ";\n"
+    . $endpointBlock('$resolveEventLoadingId = static function') . ";\n"
+    . $endpointBlock('if ($action === "RETORNO_REGISTRADO" && $entityType === "retorno")') . "\n";
+$GLOBALS["avisosRetorno"] = [];
+if (!function_exists("registrar_log_erro")) {
+    function registrar_log_erro(Throwable $exception, string $origem = "api", array $escopo = []): void
+    {
+        $GLOBALS["avisosRetorno"][] = [$origem, $exception->getMessage(), $escopo];
+    }
+}
+$runReturn = static function (array $data) use ($returnCode, $alertPdo, $repository): array {
+    $companyId = 1;
+    $installationId = 7;
+    $installationEquipmentId = 3;
+    $loadingEventsRepository = new \App\Persistencia\RepositorioCarregamentosEventos($alertPdo);
+    $operationalEventsRepository = $repository;
+    $action = "RETORNO_REGISTRADO";
+    $entityType = "retorno";
+    $entityId = 99;
+    $operationalSourceId = 99;
+    $eventUuid = "cccccccc-0000-4000-8000-0000000000" . random_int(10, 99);
+    eval($returnCode);
+    return [$entityType, $entityId];
+};
+verificar($runReturn(["carregamento_id" => 777, "leitura_id" => 77]) === ["retorno_origem", 99],
+    "Retorno de carregamento não localizado não derruba o lote.");
+verificar(count($GLOBALS["avisosRetorno"]) === 1 && $GLOBALS["avisosRetorno"][0][2]["company_id"] === 1
+    && $GLOBALS["avisosRetorno"][0][2]["contexto"]["installation_id"] === 7,
+    "O aviso do retorno sem carregamento leva empresa e PC.");
+verificar($runReturn(["remote_carregamento_id" => 50, "leitura_id" => 123456])[0] === "retorno_origem" && count($GLOBALS["avisosRetorno"]) === 2,
+    "Retorno sem leitura de origem fica só na auditoria, com aviso.");
+verificar($returnedBags() === 1, "Nenhum dos dois retornos desconta saca no Central.");
 
 // 6) O endpoint chama cada tratador, aceita a foto em JPEG e trata os eventos no reenvio.
 foreach ([

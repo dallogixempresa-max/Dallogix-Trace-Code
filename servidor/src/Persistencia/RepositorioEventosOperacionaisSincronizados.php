@@ -167,6 +167,9 @@ final class RepositorioEventosOperacionaisSincronizados
     /**
      * Retorno do PC (retornos.php): grava o retorno e a leitura RETORNO como o
      * PC grava, para a quantidade carregada do Central descontar a mesma saca.
+     * Sem a leitura de origem no Central devolve null e não grava nada: no PC
+     * o retorno sempre aponta para a leitura, e um retorno com leitura_id NULL
+     * seria descontado da contagem válida mesmo sendo de saca a mais.
      *
      * @param array{id:int,product_id:?int,barcode:?string}|null $reading
      */
@@ -176,29 +179,26 @@ final class RepositorioEventosOperacionaisSincronizados
         string $eventUuid,
         array $data,
         ?array $reading,
-    ): int {
+    ): ?int {
         $existing = $this->retornoPorEvento($eventUuid, $loadingId);
         if ($existing !== null) {
             return $existing;
         }
-        if ($reading !== null) {
-            // Como no PC, uma leitura só pode ser retornada uma vez.
-            $already = $this->connection->prepare(
-                "SELECT id FROM retornos WHERE carregamento_id = :loading_id AND leitura_id = :reading_id LIMIT 1",
-            );
-            $already->execute(["loading_id" => $loadingId, "reading_id" => $reading["id"]]);
-            $alreadyId = $already->fetchColumn();
-            if ($alreadyId !== false) {
-                return (int) $alreadyId;
-            }
+        if ($reading === null) {
+            return null;
+        }
+        // Como no PC, uma leitura só pode ser retornada uma vez.
+        $already = $this->connection->prepare(
+            "SELECT id FROM retornos WHERE carregamento_id = :loading_id AND leitura_id = :reading_id LIMIT 1",
+        );
+        $already->execute(["loading_id" => $loadingId, "reading_id" => $reading["id"]]);
+        $alreadyId = $already->fetchColumn();
+        if ($alreadyId !== false) {
+            return (int) $alreadyId;
         }
 
-        $productId = $reading["product_id"] ?? null;
-        $barcode = $reading["barcode"] ?? null;
-        if ($reading === null) {
-            $productId = $this->produtoCentral($companyId, $data["product_id"] ?? null);
-            $barcode = trim((string) ($data["barcode"] ?? "")) !== "" ? (string) $data["barcode"] : null;
-        }
+        $productId = $reading["product_id"];
+        $barcode = $reading["barcode"];
         $reason = trim((string) ($data["reason"] ?? ""));
         $createdAt = self::dataHora($data["created_at"] ?? null);
 
@@ -209,7 +209,7 @@ final class RepositorioEventosOperacionaisSincronizados
         try {
             $insert->execute([
                 "loading_id" => $loadingId,
-                "reading_id" => $reading["id"] ?? null,
+                "reading_id" => $reading["id"],
                 "reason" => $reason !== "" ? mb_substr($reason, 0, 500) : null,
                 "created_at" => $createdAt,
                 "sync_event_uuid" => $eventUuid,
