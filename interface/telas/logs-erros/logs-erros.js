@@ -1,6 +1,6 @@
 import { esc, button } from "../../js/funcoes/html.js";
-import { dataHora } from "../../js/funcoes/formato.js?v=202612040101";
-import { pageHeader } from "../../js/funcoes/view.js?v=202612040101";
+import { dataHora } from "../../js/funcoes/formato.js?v=202612040102";
+import { pageHeader } from "../../js/funcoes/view.js?v=202612040102";
 
 export function errorLogs(store) {
   const rows = store.state.errorLogs || [];

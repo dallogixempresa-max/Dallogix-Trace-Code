@@ -1,5 +1,5 @@
-const CACHE_NAME = "trace-shell-20261204-gestao-admin-01";
-const APPLICATION_ASSET_VERSION = "202612040101";
+const CACHE_NAME = "trace-shell-20261204-gestao-admin-02";
+const APPLICATION_ASSET_VERSION = "202612040102";
 const PRECACHE_CONCURRENCY = 4;
 const SHELL = [
   "/",

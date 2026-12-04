@@ -3,8 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { ServicoRomaneios } from "../interface/js/servicos/ServicoRomaneios.js";
-import { destinoSelecionado, preencherSelectInstalacoes } from "../interface/js/controladores/formulario-romaneio.js?v=202612030101";
-import { manifestsTable } from "../interface/js/funcoes/view.js?v=202612030101";
+import { destinoSelecionado, preencherSelectInstalacoes } from "../interface/js/controladores/formulario-romaneio.js?v=202612040102";
+import { manifestsTable } from "../interface/js/funcoes/view.js?v=202612040102";
 import { importScreen } from "../interface/telas/importar-romaneio/importar-romaneio.js";
 import { manifestEdit } from "../interface/telas/editar-romaneio/editar-romaneio.js";
 import { manifests } from "../interface/telas/romaneios/romaneios.js";

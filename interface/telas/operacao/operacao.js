@@ -1,9 +1,9 @@
 import { button, esc } from "../../js/funcoes/html.js";
-import { numero } from "../../js/funcoes/formato.js?v=202612040101";
-import { rotuloComando, rotuloEstado } from "../../js/funcoes/rotulos.js?v=202612040101";
-import { resolverComandoAtual } from "../../js/funcoes/estado-comando.js?v=202612040101";
-import { pageHeader } from "../../js/funcoes/view.js?v=202612040101";
-import { motivoBloqueioFinalizacao, podeFinalizarCarregamento } from "../../js/funcoes/regras-carregamento.js?v=202612040101";
+import { numero } from "../../js/funcoes/formato.js?v=202612040102";
+import { rotuloComando, rotuloEstado } from "../../js/funcoes/rotulos.js?v=202612040102";
+import { resolverComandoAtual } from "../../js/funcoes/estado-comando.js?v=202612040102";
+import { pageHeader } from "../../js/funcoes/view.js?v=202612040102";
+import { motivoBloqueioFinalizacao, podeFinalizarCarregamento } from "../../js/funcoes/regras-carregamento.js?v=202612040102";
 
 function equipmentLabel(store) {
   if (store.state.equipmentCode && store.state.equipmentCode !== "—") {

@@ -1,17 +1,17 @@
-import { OfflineOperationBuffer, secureRandomId } from "./OfflineOperationBuffer.js?v=202612040101";
-import { ClienteApi, erroRespostaHttp } from "../api/ClienteApi.js?v=202612040101";
-import { ServicoSincronizacao } from "../servicos/ServicoSincronizacao.js?v=202612040101";
-import { ServicoDalas } from "../servicos/ServicoDalas.js?v=202612040101";
-import { ServicoObservabilidade } from "../servicos/ServicoObservabilidade.js?v=202612040101";
-import { ServicoCarregamentoAtivo } from "../servicos/ServicoCarregamentoAtivo.js?v=202612040101";
-import { ServicoComandosMaquina } from "../servicos/ServicoComandosMaquina.js?v=202612040101";
-import { ServicoLeiturasOperacionais } from "../servicos/ServicoLeiturasOperacionais.js?v=202612040101";
-import { logFrontend } from "../utilitarios/LogFrontend.js?v=202612040101";
-import { resolverComandoAtual } from "../funcoes/estado-comando.js?v=202612040101";
+import { OfflineOperationBuffer, secureRandomId } from "./OfflineOperationBuffer.js?v=202612040102";
+import { ClienteApi, erroRespostaHttp } from "../api/ClienteApi.js?v=202612040102";
+import { ServicoSincronizacao } from "../servicos/ServicoSincronizacao.js?v=202612040102";
+import { ServicoDalas } from "../servicos/ServicoDalas.js?v=202612040102";
+import { ServicoObservabilidade } from "../servicos/ServicoObservabilidade.js?v=202612040102";
+import { ServicoCarregamentoAtivo } from "../servicos/ServicoCarregamentoAtivo.js?v=202612040102";
+import { ServicoComandosMaquina } from "../servicos/ServicoComandosMaquina.js?v=202612040102";
+import { ServicoLeiturasOperacionais } from "../servicos/ServicoLeiturasOperacionais.js?v=202612040102";
+import { logFrontend } from "../utilitarios/LogFrontend.js?v=202612040102";
+import { resolverComandoAtual } from "../funcoes/estado-comando.js?v=202612040102";
 import {
   buscarTodasPaginas,
   validarCursorPaginacao as validarCursorPaginacaoApi,
-} from "../funcoes/paginacao-api.js?v=202612040101";
+} from "../funcoes/paginacao-api.js?v=202612040102";
 
 const LIMITE_IDADE_MONITORAMENTO_OPERACIONAL_MS = 6000;
 
@@ -254,7 +254,7 @@ export class ArmazenamentoTrace {
   obterServicoRomaneios() {
     return this.obterServicoSobDemanda(
       "servicoRomaneios",
-      () => import("../servicos/ServicoRomaneios.js?v=202612040101"),
+      () => import("../servicos/ServicoRomaneios.js?v=202612040102"),
       ({ ServicoRomaneios }) => new ServicoRomaneios({
         api: this.api,
         state: this.state,
@@ -268,7 +268,7 @@ export class ArmazenamentoTrace {
   obterServicoCatalogoProdutos() {
     return this.obterServicoSobDemanda(
       "servicoCatalogoProdutos",
-      () => import("../servicos/ServicoCatalogoProdutos.js?v=202612040101"),
+      () => import("../servicos/ServicoCatalogoProdutos.js?v=202612040102"),
       ({ ServicoCatalogoProdutos }) => new ServicoCatalogoProdutos({
         api: this.api,
         state: this.state,
@@ -281,7 +281,7 @@ export class ArmazenamentoTrace {
   obterServicoAdministracaoContas() {
     return this.obterServicoSobDemanda(
       "servicoAdministracaoContas",
-      () => import("../servicos/ServicoAdministracaoContas.js?v=202612040101"),
+      () => import("../servicos/ServicoAdministracaoContas.js?v=202612040102"),
       ({ ServicoAdministracaoContas }) => new ServicoAdministracaoContas({
         api: this.api,
         state: this.state,
@@ -295,7 +295,7 @@ export class ArmazenamentoTrace {
   obterServicoInstalacoesIndustriais() {
     return this.obterServicoSobDemanda(
       "servicoInstalacoesIndustriais",
-      () => import("../servicos/ServicoInstalacoesIndustriais.js?v=202612040101"),
+      () => import("../servicos/ServicoInstalacoesIndustriais.js?v=202612040102"),
       ({ ServicoInstalacoesIndustriais }) => new ServicoInstalacoesIndustriais({
         api: this.api,
         state: this.state,
@@ -308,7 +308,7 @@ export class ArmazenamentoTrace {
   obterServicoAcoesDala() {
     return this.obterServicoSobDemanda(
       "servicoAcoesDala",
-      () => import("../servicos/ServicoAcoesDala.js?v=202612040101"),
+      () => import("../servicos/ServicoAcoesDala.js?v=202612040102"),
       ({ ServicoAcoesDala }) => new ServicoAcoesDala({
         api: this.api,
         state: this.state,
