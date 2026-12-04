@@ -59,7 +59,7 @@ export function errorLogs(store) {
     return `<tr><td>${dala}</td><td>${esc(pc.status || "—")}</td><td>${esc(format(pc.last_seen_at))}</td><td>${Number(item.pending) || 0} / ${Number(item.processing) || 0}</td><td>${Number(item.errors) || 0} · morta: ${Number(item.dead_letter) || 0}</td><td>${esc(format(item.oldest_at))}</td><td class="error-message-cell">${esc(erro)}</td></tr>`;
   }).join("");
   const pcSection = industrialPcs.length
-    ? `<section class="panel reference-table-panel" data-status-region="technical-pc-sync"><h3>Sincronização dos PCs industriais</h3><p class="muted">Eventos de cada Dala aguardando envio ao Central, informados pelo PC a cada sinal de vida.</p><div class="table-wrap"><table><thead><tr><th>Dala</th><th>PC</th><th>Último sinal</th><th>Pendentes / enviando</th><th>Falhas</th><th>Mais antigo</th><th>Último erro</th></tr></thead><tbody>${pcRows}</tbody></table></div></section><br>`
+    ? `<section class="panel reference-table-panel" data-status-region="technical-pc-sync"><h3>Sincronização dos PCs industriais</h3><p class="muted">Eventos de cada Dala aguardando envio ao Central, informados pelo PC a cada sinal de vida.</p><div class="table-wrap"><table><thead><tr><th>Dala</th><th>Status do PC</th><th>Último sinal</th><th>Pendentes / enviando</th><th>Falhas</th><th>Mais antigo</th><th>Último erro</th></tr></thead><tbody>${pcRows}</tbody></table></div></section><br>`
     : "";
   const queueRows = queueRecent.length
     ? queueRecent.map((item) => `<tr><td>${esc(format(item.created_at))}</td><td><code>${esc(item.aggregate_type)}</code> #${esc(item.aggregate_id)}</td><td>${esc(item.status)}</td><td>${Number(item.attempts) || 0}</td><td class="error-message-cell">${esc(item.last_error || "—")}</td></tr>`).join("")

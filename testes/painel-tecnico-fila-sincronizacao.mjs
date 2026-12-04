@@ -21,6 +21,7 @@ test("Painel técnico mostra a fila de cada PC, a fila local e a fila morta com 
   assert.match(html, /Sincronização dos PCs industriais/);
   assert.match(html, /Dala A[\s\S]*4 \/ 1[\s\S]*2 · morta: 1[\s\S]*HTTP 422: Evento inválido/);
   assert.match(html, /Versão do PC sem resumo da fila/);
+  assert.match(html, /<th>Dala<\/th><th>Status do PC<\/th><th>Último sinal<\/th>/, "A coluna de status do PC deve ter o cabeçalho certo.");
   // No Central, a métrica soma a fila dos PCs em vez da fila Central→PC.
   assert.match(html, /Sincronização dos PCs<\/small><strong>5 pendente\(s\)<\/strong><span>2 falha\(s\) · 2 na fila morta/);
   assert.match(html, /data-action="dead-letter-requeue" data-id="41"/);
