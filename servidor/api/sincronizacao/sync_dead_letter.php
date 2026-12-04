@@ -6,7 +6,8 @@ require_once __DIR__ . "/../../configuracao/bootstrap.php";
 
 exigir_metodo_http(["GET", "PATCH"]);
 $usuario = exigir_sessao_usuario();
-if (!in_array($usuario["role"], ["ADMIN_DALLOGIX", "ADMIN_EMPRESA", "SUPERVISOR"], true)) {
+// Mesmo público do Painel técnico, onde a fila morta é exibida e tratada.
+if (!in_array($usuario["role"], ["ADMIN_DALLOGIX", "ADMIN_EMPRESA"], true)) {
     responder_json(["error" => "Perfil sem permissão para consultar a fila morta."], 403);
 }
 

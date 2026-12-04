@@ -6,6 +6,7 @@ export function criarTratadorAcoesDiagnostico({
   store,
   render,
   notificar,
+  solicitarTexto,
 }) {
   async function recarregarPainelMaster() {
     try {
@@ -55,8 +56,37 @@ export function criarTratadorAcoesDiagnostico({
     }
   }
 
+  async function tratarFilaMorta(node, acao) {
+    const id = node.dataset.id;
+    if (!id || typeof solicitarTexto !== "function") return;
+    const observacao = await solicitarTexto(
+      acao === "requeue"
+        ? "O evento volta para a fila de sincronização. Descreva o motivo."
+        : "O evento sai da fila morta sem ser reenviado. Descreva a resolução.",
+      {
+        titulo: acao === "requeue" ? "Reenfileirar evento" : "Marcar evento como resolvido",
+        confirmar: acao === "requeue" ? "Reenfileirar" : "Marcar resolvido",
+        multilinha: true,
+        obrigatorio: true,
+      },
+    );
+    if (!observacao || !String(observacao).trim()) return;
+    try {
+      await store.obterServicoObservabilidade().tratarFilaMorta(id, acao, String(observacao).trim().slice(0, 1000));
+      await store.loadTechnicalDiagnostics();
+      render();
+      notificar(acao === "requeue" ? "Evento reenfileirado." : "Evento marcado como resolvido.");
+    } catch (error) {
+      notificar(error.message);
+    }
+  }
+
   return function tratarAcaoDiagnostico(action, node) {
     switch (action) {
+      case "dead-letter-requeue":
+        return tratarFilaMorta(node, "requeue");
+      case "dead-letter-resolve":
+        return tratarFilaMorta(node, "resolve");
       case "reload-master-home":
         return recarregarPainelMaster();
       case "reload-dala-diagnostics":

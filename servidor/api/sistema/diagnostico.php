@@ -3,9 +3,11 @@
 declare(strict_types=1);
 
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
+require_once __DIR__ . "/../../src/Aplicacao/ResumoFilaSincronizacaoPc.php";
 
 exigir_metodo_http(["GET"]);
-$user = exigir_perfil(["ADMIN_DALLOGIX", "ADMIN_EMPRESA", "SUPERVISOR"]);
+// Mesmo público da tela (Painel técnico): Master e administrador da empresa.
+$user = exigir_perfil(["ADMIN_DALLOGIX", "ADMIN_EMPRESA"]);
 $pdo = obter_conexao_banco();
 $companyId = $user["role"] === "ADMIN_DALLOGIX" ? null : (int) $user["company_id"];
 
@@ -84,6 +86,40 @@ if ($companyId !== null && !trace_e_instalacao_local()) {
     }
 }
 
+// --- relatorios-config: fila de sincronização e fila morta no Painel técnico ---
+$queueRecent = [];
+$deadLetter = [];
+$industrialPcs = [];
+if ($companyId !== null) {
+    $queueRecentQuery = $pdo->prepare(
+        "SELECT id, aggregate_type, aggregate_id, status, attempts, last_error, available_at, created_at
+         FROM fila_sincronizacao
+         WHERE company_id = :company_id AND status IN ('PENDENTE', 'PROCESSANDO', 'ERRO')
+         ORDER BY id ASC LIMIT 20",
+    );
+    $queueRecentQuery->execute(["company_id" => $companyId]);
+    $queueRecent = $queueRecentQuery->fetchAll();
+    try {
+        $deadLetterQuery = $pdo->prepare(
+            "SELECT id, original_event_id, event_uuid, event_type, aggregate_id, last_error,
+                    failed_attempts, moved_at
+             FROM sync_dead_letter_queue
+             WHERE company_id = :company_id AND resolved_at IS NULL
+             ORDER BY moved_at DESC, id DESC LIMIT 100",
+        );
+        $deadLetterQuery->execute(["company_id" => $companyId]);
+        $deadLetter = $deadLetterQuery->fetchAll();
+    } catch (Throwable $exception) {
+        $deadLetter = [];
+    }
+    if (!trace_e_instalacao_local()) {
+        // No Central, a fila local é Central→PC; a fila PC→Central de cada
+        // Dala chega no heartbeat do PC.
+        $industrialPcs = App\Aplicacao\ResumoFilaSincronizacaoPc::listarPorInstalacao($pdo, $companyId);
+    }
+}
+// --- fim relatorios-config ---
+
 $storagePath = dirname(__DIR__, 3) . "/armazenamento";
 $diskFree = is_dir($storagePath) ? disk_free_space($storagePath) : false;
 $diskTotal = is_dir($storagePath) ? disk_total_space($storagePath) : false;
@@ -144,6 +180,9 @@ json_response([
         "commands" => $commands->fetchAll(),
         "errors" => $errors->fetchAll(),
         "installation" => $installation,
+        "queue_recent" => $queueRecent,
+        "dead_letter" => $deadLetter,
+        "industrial_pcs" => $industrialPcs,
         "disk" => $disk,
         "checked_at" => date("c"),
     ],

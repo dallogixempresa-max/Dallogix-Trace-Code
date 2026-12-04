@@ -6,6 +6,7 @@ define("TRACE_SKIP_SESSION", true);
 
 require_once __DIR__ . "/../../configuracao/bootstrap.php";
 require_once __DIR__ . "/../../src/Aplicacao/DetalhesHeartbeatInstalacao.php";
+require_once __DIR__ . "/../../src/Aplicacao/ResumoFilaSincronizacaoPc.php";
 require_once __DIR__ . "/../../src/Persistencia/RepositorioConfiguracoesEmpresaSincronizadas.php";
 
 if (trace_e_instalacao_local()) {
@@ -62,6 +63,11 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                         "free_percent" => round($freePercent, 2),
                     ];
                 }
+            }
+            // relatorios-config: resumo da fila PC→Central (PC antigo não envia).
+            $pcSyncQueue = App\Aplicacao\ResumoFilaSincronizacaoPc::normalizar($industrialPc["sync_queue"] ?? null);
+            if ($pcSyncQueue !== null) {
+                $pcDetails["sync_queue"] = $pcSyncQueue;
             }
             $pcUpsert = $pdo->prepare(
                 "UPDATE instalacoes_industriais

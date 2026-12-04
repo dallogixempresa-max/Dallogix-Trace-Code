@@ -7,7 +7,8 @@ require_once __DIR__ . "/../../src/Aplicacao/ServicoSincronizacao.php";
 
 use App\Aplicacao\ServicoSincronizacao;
 
-$user = exigir_perfil(["ADMIN_EMPRESA", "SUPERVISOR"]);
+// Mesmo público do Painel técnico; o supervisor não tem a tela da fila.
+$user = exigir_perfil(["ADMIN_EMPRESA"]);
 if ($user["company_id"] === null) {
     json_response(["error" => "Usuário sem empresa vinculada."], 403);
 }

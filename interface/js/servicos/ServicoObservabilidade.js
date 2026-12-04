@@ -162,4 +162,15 @@ export class ServicoObservabilidade {
     return this.state.technicalDiagnostics;
   }
 
+  /** Resolve ou reenfileira um evento da fila morta (acao: "resolve" | "requeue"). */
+  async tratarFilaMorta(id, acao, observacao) {
+    const response = await this.api.fetch("/api/sync_dead_letter.php", {
+      method: "PATCH",
+      headers: this.jsonHeaders(),
+      body: JSON.stringify({ id: Number(id), action: acao, resolution_note: observacao }),
+    });
+    const result = await this.jsonResponse(response, "Não foi possível tratar o evento da fila morta.");
+    return result.data || null;
+  }
+
 }

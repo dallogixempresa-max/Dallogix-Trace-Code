@@ -17,6 +17,7 @@ use Throwable;
 
 require_once __DIR__ . "/ValidadorInstantaneoRemoto.php";
 require_once __DIR__ . "/DetalhesHeartbeatInstalacao.php";
+require_once __DIR__ . "/ResumoFilaSincronizacaoPc.php";
 require_once __DIR__ . "/../Persistencia/RepositorioFilaSincronizacao.php";
 require_once __DIR__ . "/../Persistencia/RepositorioProdutosRemotos.php";
 require_once __DIR__ . "/../Persistencia/RepositorioRomaneiosRemotos.php";
@@ -434,6 +435,13 @@ final class ServicoSincronizacaoRemota
         $diskFreePercent = is_numeric($diskFree) && is_numeric($diskTotal) && (float) $diskTotal > 0
             ? round(((float) $diskFree / (float) $diskTotal) * 100, 2)
             : null;
+        // --- relatorios-config: fila PC→Central visível no Central ---
+        try {
+            $syncQueue = ResumoFilaSincronizacaoPc::coletar($this->connection, $companyId);
+        } catch (Throwable) {
+            $syncQueue = null;
+        }
+        // --- fim relatorios-config ---
         $this->solicitarDados(
             rtrim($centralUrl, "/") . "/api/sincronizacao_instalacao.php",
             $token,
@@ -452,6 +460,9 @@ final class ServicoSincronizacaoRemota
                         "total_bytes" => is_numeric($diskTotal) ? (int) $diskTotal : null,
                         "free_percent" => $diskFreePercent,
                     ],
+                    // Pendentes, falhas e fila morta do PC (campo opcional: o
+                    // Central antigo ignora).
+                    "sync_queue" => $syncQueue,
                 ],
                 "heartbeats" => $heartbeats,
             ],
